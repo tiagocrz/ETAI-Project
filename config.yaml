@@ -75,13 +75,13 @@ preprocessing:
   # Structural gaps (EDA 6.1): history values that don't exist yet, e.g. days since the previous purchase on a
   # first purchase. keep_nan: left as NaN, for models that handle NaN (needs numeric_imputer: none).
   # constant_with_flags: filled with structural_fill_value, plus the flags is_first_purchase and no_prior_gap.
-  structural_gaps: "keep_nan"               # keep_nan | constant_with_flags
+  structural_gaps: "constant_with_flags"    # keep_nan | constant_with_flags (keep_nan only for NaN-native models)
   structural_gap_min_prior:                 # column: fewest prior purchases for the value to exist
     days_since_previous_purchase: 1
     prior_mean_gap_days: 2
     prior_std_gap_days: 2                   # with exactly 2 it is 0, filled in cleaning
   structural_fill_value: -1
-  numeric_imputer: "none"                   # none | median | mean (the ~3% MCAR gaps, EDA 6.3)
+  numeric_imputer: "median"                 # none | median | mean (the ~3% MCAR gaps, EDA 6.3)
   categorical_imputer: "most_frequent"
   encoder: "onehot"                         # onehot | ordinal
   scaler: "none"                            # none | standard | minmax | robust
@@ -89,35 +89,59 @@ preprocessing:
 selection:
   type: "passthrough"
 
-# Locked holdout: kept out of CV, used once for the final assessment (TODO: scored by `evaluate`).
-holdout:
-  strategy: "stratified_group"
-  size: 0.2
-
+# No locked holdout: nested CV gives the honest estimate, so every labelled row is used.
 cv:
+  # Picks the splitter for every loop (nested CV outer + inner, threshold tuning, final search); the training
+  # flow is the same: nested CV with tuning and threshold tuning, then tune on all rows, refit and save.
+  # stratified_group: StratifiedGroupKFold on customer_id | time_series: expanding folds in date order
+  # Only stratified_group runs can be compared with `python main.py compare` (corrected paired t-test).
   strategy: "stratified_group"
-  n_splits: 5
+  n_splits: 5                               # outer loop
+  inner_n_splits: null                      # inner loop + threshold tuning; null = n_splits
+                                            # (time_series with gap and 5 outer folds needs <= 3: the first
+                                            # outer fold is too short for more)
+  time_gap: true                            # time_series only: true = drop training rows within time_gap_days
+                                            # of each validation block, false = no gap
+  time_gap_days: 98                         # gap between train.csv and test.csv (measured in the notebook)
   metrics: ["roc_auc", "accuracy", "f1", "balanced_accuracy"]
 
 models:
   classification:
-    type: "random_forest"                   # random_forest | dummy
-    params: {n_estimators: 200, random_state: 42, n_jobs: -1, class_weight: balanced}
+    type: "gradient_boosting"                   # random_forest | gradient_boosting | logistic_regression | dummy
+    # Fixed params per model type: only the entry of `type` is used, and tuned params overwrite these.
+    params:
+      random_forest: {random_state: 42}
+      gradient_boosting: {n_estimators: 300, learning_rate: 0.05, max_depth: 3}
   regression:
     type: null                              # TODO: regression models
 
-# Optuna tuning (src/tuning.py). Search spaces are keyed by model type; params go to the "model" step.
+# Tuning (src/tuning.py): an Optuna study, sampler picked below. Search spaces are keyed by model type;
+# params go to the "model" step. Used by both cv strategies (inner loop and final search).
 tuning:
   enabled: true
-  n_trials: 20
-  metric: "roc_auc"                         # one of cv.metrics
-  sampler: "tpe"   # Opções: "tpe", "random", "cmaes", "grid"
+  n_trials: 20                              # Optuna trials per search
+  metric: "roc_auc"                         # either roc_auc or balanced_accuracy
+  sampler: "tpe"                            # tpe | random | grid (grid: small search spaces only)
   search_spaces:
     random_forest:
       n_estimators: {type: int, low: 100, high: 500}
-      max_depth: {type: int, low: 3, high: 20}
+      max_depth: {type: int, low: 2, high: 20}
+      min_samples_leaf: {type: int, low: 1, high: 50}       # larger = smoother leaves, less overfitting
+      min_samples_split: {type: int, low: 2, high: 50}
+      max_features: {type: categorical, choices: ["sqrt", "log2", 0.3, 0.5]}  # features tried per split
+      class_weight: {type: categorical, choices: [null, "balanced"]}
+    gradient_boosting:
+      n_estimators: {type: int, low: 100, high: 800}
+      learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
+      max_depth: {type: int, low: 2, high: 6}
+      min_samples_leaf: {type: int, low: 1, high: 50}       # larger = smoother leaves, less overfitting
+      subsample: {type: float, low: 0.5, high: 1.0}         # rows sampled per tree (< 1: stochastic boosting)
+      max_features: {type: categorical, choices: [null, "sqrt", 0.5]}  # features tried per split; null = all
 
-threshold: 0.5                              # TODO: choose on out-of-fold probabilities
+threshold:
+  method: "tuned"   # tuned: F1-best cut on the inner CV folds (TunedThresholdClassifierCV) | fixed: use `value`
+  metric: "f1"      # what the tuned threshold maximizes (the Kaggle metric)
+  value: 0.5        # only for method: fixed
 
 output:
   models_dir: "models"

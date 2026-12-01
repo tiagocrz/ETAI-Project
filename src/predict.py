@@ -33,6 +33,9 @@ def run_predict(cfg: dict):
     row order as sample_submission.csv. Each row uses only itself, the model and clientes.csv.
     """
     classifier, meta = load_model("classification", cfg)
+    gap_text = {True: ", with gap", False: ", no gap"}.get(meta.get("time_gap"), "")
+    print(f"Loaded {meta.get('model_type')} trained {meta['trained_at']} "
+          f"(cv.strategy {meta.get('cv_strategy')}{gap_text}, threshold {meta['threshold']:.3f})")
     test = join_clientes(clean(load_raw(cfg, "test_file"), cfg), cfg)
     X, _, _ = split_xyg(test, cfg, "classification")
     preds = predict_both(classifier, None, X, meta["threshold"])
