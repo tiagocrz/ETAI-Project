@@ -7,32 +7,6 @@ from sklearn.metrics import get_scorer
 
 optuna.logging.set_verbosity(optuna.logging.WARNING) #isto é para silenciar os avisos reccorrentes de cada tentativa individual
 
-##esta primeira é o tuning apenas como temos na aula
-#
-#def tune_pipeline(pipeline, X, y, cv, scoring: str, search_space: dict, n_trials: int, random_state: int, n_jobs: int = 1):
-#    def objective(trial): 
-#        params = {}
-#        for name, spec in search_space.items():
-#            if spec["type"] == "int":
-#                params[name] = trial.suggest_int(name, spec["low"], spec["high"], log=spec.get("log", False)) #aqui está a escolher quais os valores que vai testar
-#            elif spec["type"] == "float":
-#                params[name] = trial.suggest_float(name, spec["low"], spec["high"], log=spec.get("log", False))
-#            elif spec["type"] == "categorical":
-#                params[name] = trial.suggest_categorical(name, spec["choices"])
-#        
-#        candidate = clone(pipeline).set_params(**params) #aqui cria umm clone do modelo e limpa-o para ter a certeza que nao ha data leakage e depois aplica os valores indicados
-#        scores = cross_val_score(candidate, X, y, cv=cv, scoring=scoring, n_jobs=n_jobs) #ver o quao bem o modelo deu perform e devolve ao optuna
-#        trial.set_user_attr("std", float(scores.std(ddof=1)))
-#        return scores.mean()
-#
-#    study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=random_state)) #indica que queremos a maior pontuacao possivel na metrica que foi escolhida 
-#    study.optimize(objective, n_trials=n_trials) #executa o loop  objective o número de vezes que definimos nos trials
-#    
-#    best_pipeline = clone(pipeline).set_params(**study.best_params) #Cria e devolve um pipeline novo (ainda não treinado) configurado com a melhor combinação de hiperparâmetros encontrada
-#    return best_pipeline, study
-#
-##esta é o tuning com outras opcoes para alem do TPE do optuna podemos ainda escolher se queremos usar Random Search, CMA-ES ou Grid Search
-
 def tune_pipeline(pipeline, X, y, groups, cv, scoring: str, search_space: dict, n_trials: int, random_state: int, n_jobs: int = 1, sampler_type: str = "tpe"):
     """
     Executa o estudo do Optuna permitindo escolher entre 4 samplers:
