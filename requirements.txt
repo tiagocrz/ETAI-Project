@@ -6,5 +6,4 @@ scikit-learn==1.9.1
 scipy==1.17.1
 matplotlib==3.11.2
 ipykernel==7.4.0
-#-----------
 optuna>=4.0
