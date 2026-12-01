@@ -5,7 +5,7 @@ from datetime import datetime
 
 import joblib
 
-from src.cleaning import clean, drop_duplicate_rows
+from src.cleaning import clean, drop_duplicate_rows, drop_empty_rows
 from src.data import ROOT, join_clientes, load_raw, split_xyg
 from src.evaluate import build_scorers, cross_validate_pipeline
 from src.models import build_pipeline
@@ -18,10 +18,11 @@ def config_hash(cfg: dict) -> str:
 
 
 def load_training_data(cfg: dict, task: str):
-    """Loads, cleans and de-duplicates train.csv, then returns (X, y, groups)."""
+    """Loads, cleans and de-duplicates train.csv, drops the empty rows, then returns (X, y, groups)."""
     df = load_raw(cfg, "train_file")
     df = clean(df, cfg)
     df = drop_duplicate_rows(df, cfg["data"]["id_column"])
+    df = drop_empty_rows(df, cfg["features"]["numeric"] + cfg["features"]["categorical"])
     df = join_clientes(df, cfg)
     return split_xyg(df, cfg, task)
 
