@@ -63,8 +63,8 @@ src/features.py    FeatureEngineer (sklearn transformer)
 src/preprocessing.py  build_preprocessor: impute / encode / scale
 src/selection.py   _SELECTORS + build_selector
 src/models.py      _MODELS["classification"|"regression"] + build_pipeline(task, cfg)
-src/splitting.py   _SPLITTERS: stratified_group, time_series (date order, train-test gap in days)
-src/evaluate.py    scorers, CV, nested CV, corrected paired t-test, scoreboard
+src/splitting.py   _SPLITTERS: stratified_group, time_series (TimeGapSplit: date order, optional gap in days)
+src/evaluate.py    scorers, nested CV, run records, scoreboard, corrected paired t-test (compare_runs)
 src/tuning.py      tune_pipeline (basic random search for now, Optuna later) + fit_with_threshold (F1 cut)
 src/predict.py     predict_both(): the ONLY place where the two models are combined
 src/client.py      input parsing, new vs returning customer handling
@@ -79,7 +79,7 @@ models/, results/  generated outputs
 3. **Cleaning vs. learning.** `cleaning.py` is stateless and keeps every row, so the same code runs on train, test and client input. Anything that learns from data belongs in the Pipeline.
 4. **Two-stage model.** The classifier trains on all rows. The regressor trains only on rows with `repeat_purchase_90d == 1`. At prediction time: `return = P ≥ threshold` (threshold tuned for F1 on grouped CV inside training with `TunedThresholdClassifierCV`, also inside each outer fold of nested CV; `threshold.method: fixed` for a manual cut; saved in the meta), and spend is predicted only when `return == 1`. `predict` and `client` both call `predict_both()`.
 5. **One task-agnostic evaluation core.** CV, tuning and nested CV work for both tasks. They take `groups=`, and only call `predict_proba` for classification.
-6. **Validation.** No holdout: `test.csv` has no labels, so every labelled row is used. `cv.strategy: stratified_group` (default) runs nested CV with `StratifiedGroupKFold` on `customer_id` in both loops; that is the honest estimate of the tuned model. Then it tunes on all rows, saves the model, and saves `results/best_params_<task>_<model>.json`. `cv.strategy: time_series` re-evaluates those saved params with a date-ordered split and the train-test gap (`cv.time_gap_days`), without tuning or saving: a second opinion on the best few models, since the test set holds later purchases.
+6. **Validation.** No holdout: `test.csv` has no labels, so every labelled row is used. `cv.strategy` only picks the splitter; the flow is always the same: nested CV (tuning + threshold tuning inside each outer fold) gives the honest estimate, then it tunes on all rows, refits and saves the model plus a run record in `results/runs/`. `stratified_group` (default) uses `StratifiedGroupKFold` on `customer_id` in every loop. `time_series` uses date-ordered expanding folds (`TimeGapSplit`) in every loop, with the train-test gap when `cv.time_gap: true` (`cv.time_gap_days`) or none when false. `python main.py compare --runs <timestamp_a> <timestamp_b> --metric f1` runs the corrected paired t-test, and refuses unless both are `stratified_group` runs on the same outer folds (`folds_id`).
 7. **Metadata with every model.** Next to `models/<task>.joblib`, save `models/<task>_meta.json` (merged config, final feature names, threshold, CV scores). The client and SHAP read it.
 8. **Scoreboard.** Append one row per evaluation run to `results/runs_<task>.csv` (timestamp, config hash, model, CV mean/std per metric).
 

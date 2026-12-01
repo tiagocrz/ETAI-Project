@@ -4,7 +4,9 @@ cv:
 
 models:
   classification:
-    params: {n_estimators: 50}
+    params:
+      random_forest: {n_estimators: 50}
+      gradient_boosting: {n_estimators: 50}
 
 tuning:
   n_trials: 5

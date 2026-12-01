@@ -19,7 +19,7 @@ def _candidates(name: str, spec: dict) -> list:
         return list(range(spec["low"], spec["high"] + 1))
     if spec["type"] == "float":
         space = np.geomspace if spec.get("log", False) else np.linspace
-        return list(space(spec["low"], spec["high"], _FLOAT_POINTS))
+        return [float(v) for v in space(spec["low"], spec["high"], _FLOAT_POINTS)]  # plain floats print and save cleanly
     if spec["type"] == "categorical":
         return list(spec["choices"])
     raise ValueError(f"Unknown search-space type for {name}: {spec['type']}. Options: int, float, categorical")
@@ -33,9 +33,12 @@ def tune_pipeline(task: str, cfg: dict, X, y, groups, cv):
 
     Returns (best_params, best_score): params as {"model__<name>": value}, ready for
     `pipeline.set_params(**best_params)`, and the mean CV score of the best candidate (optimistic,
-    because the same folds chose it). Without a search space for the model, returns ({}, None).
+    because the same folds chose it). With `tuning.enabled: false` or without a search space for the
+    model, returns ({}, None), so the config params are used as they are.
     """
     tuning_cfg = cfg["tuning"]
+    if not tuning_cfg["enabled"]:
+        return {}, None
     model_type = cfg["models"][task]["type"]
     space = tuning_cfg["search_spaces"].get(model_type)
     if not space:
@@ -69,7 +72,7 @@ def fit_with_threshold(pipeline, cfg: dict, X, y, groups, cv):
     method = cfg["threshold"]["method"]
     if method not in _THRESHOLDS:
         raise ValueError(f"Unknown threshold.method: {method}. Options: {list(_THRESHOLDS)}")
-    folds = list(cv.split(X, y, groups))  # precomputed, so the folds stay grouped by customer
+    folds = list(cv.split(X, y, groups))  # precomputed, so the folds stay grouped by customer (or in date order)
     model = _THRESHOLDS[method](pipeline, cfg, folds).fit(X, y)
     threshold = model.best_threshold_ if method == "tuned" else model.threshold
     return model, float(threshold)

@@ -71,35 +71,54 @@ selection:
 
 # No locked holdout: nested CV gives the honest estimate, so every labelled row is used.
 cv:
-  # stratified_group: nested CV (grouped on customer_id, both loops) + tuning, then refit and save the model
-  # time_series: re-evaluates the saved tuned params of models.classification.type with a time split (no tuning, no save)
-  strategy: "stratified_group"
-  n_splits: 5                               # outer and inner loops, and the time split
+  # Picks the splitter for every loop (nested CV outer + inner, threshold tuning, final search); the training
+  # flow is the same: nested CV with tuning and threshold tuning, then tune on all rows, refit and save.
+  # stratified_group: StratifiedGroupKFold on customer_id | time_series: expanding folds in date order
+  # Only stratified_group runs can be compared with `python main.py compare` (corrected paired t-test).
+  strategy: "time_series"
+  n_splits: 5                               # outer loop
+  inner_n_splits: 3                      # inner loop + threshold tuning; null = n_splits
+                                            # (time_series with gap and 5 outer folds needs <= 3: the first
+                                            # outer fold is too short for more)
+  time_gap: true                            # time_series only: true = drop training rows within time_gap_days
+                                            # of each validation block, false = no gap
   time_gap_days: 98                         # gap between train.csv and test.csv (measured in the notebook)
   metrics: ["roc_auc", "accuracy", "f1", "balanced_accuracy"]
 
 models:
   classification:
-    type: "random_forest"                   # random_forest | logistic_regression | gradient_boosting | dummy
-    # n_jobs: 1 because the search, threshold tuning and nested CV already run fits in parallel (n_jobs=-1);
-    # threads inside each forest on top of that oversubscribe the CPU and trigger joblib warnings
-    params: {n_estimators: 200, random_state: 42, n_jobs: 1, class_weight: balanced}
+    type: "gradient_boosting"                   # random_forest | gradient_boosting | logistic_regression | dummy
+    # Fixed params per model type: only the entry of `type` is used, and tuned params overwrite these.
+    params:
+      random_forest: {random_state: 42}
+      gradient_boosting: {n_estimators: 300, learning_rate: 0.05, max_depth: 3}
   regression:
     type: null                              # TODO: regression models
 
 # Tuning (src/tuning.py): basic random search for now, Optuna later. Search spaces are keyed by model type;
-# params go to the "model" step. Used by the stratified_group strategy (inner loop and final search).
+# params go to the "model" step. Used by both cv strategies (inner loop and final search).
 tuning:
   enabled: true
-  n_trials: 20                              # candidates per search
-  metric: "roc_auc"                         # one of cv.metrics
+  n_trials: 50                              # candidates per search
+  metric: "roc_auc"                         # either roc_auc or balanced_accuracy 
   search_spaces:
     random_forest:
       n_estimators: {type: int, low: 100, high: 500}
       max_depth: {type: int, low: 2, high: 20}
+      min_samples_leaf: {type: int, low: 1, high: 50}       # larger = smoother leaves, less overfitting
+      min_samples_split: {type: int, low: 2, high: 50}
+      max_features: {type: categorical, choices: ["sqrt", "log2", 0.3, 0.5]}  # features tried per split
+      class_weight: {type: categorical, choices: [null, "balanced"]}
+    gradient_boosting:
+      n_estimators: {type: int, low: 100, high: 800}
+      learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
+      max_depth: {type: int, low: 2, high: 6}
+      min_samples_leaf: {type: int, low: 1, high: 50}       # larger = smoother leaves, less overfitting
+      subsample: {type: float, low: 0.5, high: 1.0}         # rows sampled per tree (< 1: stochastic boosting)
+      max_features: {type: categorical, choices: [null, "sqrt", 0.5]}  # features tried per split; null = all
 
 threshold:
-  method: "tuned"   # tuned: F1-best cut on grouped CV (TunedThresholdClassifierCV) | fixed: use `value`
+  method: "tuned"   # tuned: F1-best cut on the inner CV folds (TunedThresholdClassifierCV) | fixed: use `value`
   metric: "f1"      # what the tuned threshold maximizes (the Kaggle metric)
   value: 0.5        # only for method: fixed
 

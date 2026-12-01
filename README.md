@@ -29,3 +29,25 @@ python main.py predict                        # writes results/submission_classi
 
 Add `--config configs/dev.yaml` to either command for a fast smoke run (writes to `models/dev`, `results/dev`).
 Settings live in `config.yaml`; files in `configs/` only override the keys that differ.
+
+## Comparing two runs
+Every `train` run saves a record in `results/runs/` named by its timestamp (e.g. `2026-11-30T12-39-22.json`), so the files
+sort by date, and adds one row to `results/runs_classification.csv`, which lists every run with its timestamp, model,
+`cv_strategy`, `folds_id` and mean scores.
+To test whether two runs differ significantly (corrected paired t-test on their outer-fold scores):
+
+```bash
+python main.py compare --runs <run_a> <run_b> --metric f1
+```
+
+where `<run_a>` and `<run_b>` are the timestamps, e.g. `--runs 2026-11-30T12-39-22 2026-11-30T13-05-10`.
+Add `--config configs/dev.yaml` to compare runs saved in `results/dev/runs/`.
+
+`--metric` is any metric in `cv.metrics` (default `f1`). The output gives the mean difference (first − second),
+the number of folds the first run wins, t and the p-value.
+
+The comparison only works when both runs:
+- used `cv.strategy: stratified_group` (time-series folds are not random resamples, so the test does not apply to them);
+- share the same `folds_id`, i.e. the same `seed`, `cv.n_splits` and cleaned data. Check this in `runs_classification.csv`.
+
+To compare two models, change only the model or its settings in `config.yaml` between the two `train` runs.
