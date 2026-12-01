@@ -1,9 +1,9 @@
-"""Model registry and the full Pipeline: features -> prep -> select -> model."""
+"""Model registry and the full Pipeline: features -> structural -> prep -> select -> model."""
 from sklearn.dummy import DummyClassifier
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.pipeline import Pipeline
 
-from src.preprocessing import build_preprocessor
+from src.preprocessing import build_preprocessor, build_structural_step
 from src.selection import build_selector
 
 _MODELS = {
@@ -33,6 +33,7 @@ def build_pipeline(task: str, cfg: dict) -> Pipeline:
     """
     return Pipeline([
         ("features", "passthrough"),  # TODO: FeatureEngineer (src/features.py)
+        ("structural", build_structural_step(cfg)),
         ("prep", build_preprocessor(cfg)),
         ("select", build_selector(cfg)),
         ("model", build_model(task, cfg)),

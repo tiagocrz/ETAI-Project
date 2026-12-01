@@ -2,20 +2,91 @@
 Stateless, row-preserving cleaning rules. The same code runs on train, test and client input;
 anything that learns from data belongs in the Pipeline instead.
 """
+import numpy as np
 import pandas as pd
 
 
 def clean(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     """
-    Type fixes only (for now): the purchase date becomes a datetime, and count columns become
-    float so train (which has NaNs) and test get the same dtypes. Every row is kept.
+    Applies every cleaning rule from the EDA, in order. Same rows, same order; columns missing from
+    `df` (e.g. in client input) are skipped.
+    """
+    rules = cfg["cleaning"]
+    out = fix_types(df, cfg)
+    out = blank_placeholders(out, rules["placeholder_values"])
+    flag_invalid_values(out, rules["validity_rules"], rules["validity_tolerance"])
+    return fill_structural_zeros(out, rules["structural_zeros"])
+
+
+def fix_types(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
+    """
+    The purchase date becomes a datetime, and count columns become float so train (which has
+    NaNs) and test get the same dtypes.
     """
     out = df.copy()
     date_column = cfg["data"]["date_column"]
-    out[date_column] = pd.to_datetime(out[date_column], errors="coerce")
+    if date_column in out.columns:
+        out[date_column] = pd.to_datetime(out[date_column], errors="coerce")
     for col in cfg["cleaning"]["float_columns"]:
-        out[col] = pd.to_numeric(out[col], errors="coerce").astype(float)
+        if col in out.columns:
+            out[col] = pd.to_numeric(out[col], errors="coerce").astype(float)
     return out
+
+
+def blank_placeholders(df: pd.DataFrame, placeholder_values: list) -> pd.DataFrame:
+    """Impossible values used as codes (1e9) become NaN in every numeric column (EDA 3.3)."""
+    out = df.copy()
+    numeric = out.select_dtypes("number").columns
+    out[numeric] = out[numeric].mask(out[numeric].isin(placeholder_values))
+    return out
+
+
+def flag_invalid_values(df: pd.DataFrame, rules: dict, tol: float = 0.0) -> pd.DataFrame:
+    """
+    Applies {column: {"min": ..., "max": ...}} domain rules (either bound optional) and sets
+    violations to NaN, in place (EDA 4.1-4.2). A bound is a number or the name of another column,
+    e.g. a 365-day spend can't exceed all-time spend. `tol` allows for rounding in money values.
+    A NaN on either side is never a violation.
+    Returns the number of violations per column.
+    """
+    report_rows = []
+    for column, bounds in rules.items():
+        if column not in df.columns:
+            continue
+        values = df[column]
+        lower = df[bounds["min"]] if isinstance(bounds.get("min"), str) else bounds.get("min")
+        upper = df[bounds["max"]] if isinstance(bounds.get("max"), str) else bounds.get("max")
+        violations = pd.Series(False, index=df.index)
+        if lower is not None:
+            violations |= values < lower - tol
+        if upper is not None:
+            violations |= values > upper + tol
+        report_rows.append({"column": column, "rule": bounds, "violations": int(violations.sum())})
+        df.loc[violations, column] = np.nan
+    return pd.DataFrame(report_rows)
+
+
+def fill_structural_zeros(df: pd.DataFrame, structural_zeros: dict) -> pd.DataFrame:
+    """
+    History values that don't exist yet, where 0 is their true meaning (EDA 6.1): with no earlier
+    purchase there is no spend, and one value has no spread. `structural_zeros` maps a column to the
+    [lowest, highest] prior purchase count where it is filled. Only NaN values are touched.
+    """
+    out = df.copy()
+    count = out["prior_purchase_count"]
+    for col, (lowest, highest) in structural_zeros.items():
+        if col in out.columns:
+            out.loc[out[col].isna() & count.between(lowest, highest), col] = 0.0
+    return out
+
+
+def drop_empty_rows(df: pd.DataFrame, feature_columns: list) -> pd.DataFrame:
+    """
+    Training data only: drops rows where every feature is empty (65 in train). They have a label
+    but nothing to learn from. Never call it on data to predict: every row needs a prediction.
+    """
+    columns = [c for c in feature_columns if c in df.columns]
+    return df[df[columns].notna().any(axis=1)]
 
 
 def drop_duplicate_rows(df: pd.DataFrame, id_column: str = None) -> pd.DataFrame:

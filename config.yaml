@@ -20,14 +20,26 @@ cleaning:
   # Counts are float in train only because of NaNs; cast to float everywhere so dtypes match.
   float_columns: ["N_ Detalhes", "invoice_count_current_purchase", "customer_tenure_days", "prior_purchase_count",
                   "purchase_count_30d", "purchase_count_90d", "purchase_count_180d", "purchase_count_365d"]
+  placeholder_values: [1.0e+9]              # impossible values used as codes -> NaN (EDA 3.3)
+  validity_rules:                           # {column: {min, max}}, a bound may name another column -> NaN outside (EDA 4.1-4.2)
+    days_since_previous_purchase: {min: 0}  # the -4 code
+    prior_mean_gap_days: {min: 0}           # the -4 code
+    spend_365d: {min: 0, max: "prior_total_spend"}          # sign-flipped, or above all-time spend
+    prior_max_purchase_value: {max: "prior_total_spend"}    # largest purchase above all purchases together
+  validity_tolerance: 0.01                  # rounding allowed in the rules above (one cent)
+  structural_zeros:                         # column: [lowest, highest] prior purchase count where a gap means 0 (EDA 6.1)
+    prior_min_purchase_value: [0, 0]        # no earlier purchase: no spend
+    prior_max_purchase_value: [0, 0]
+    prior_std_purchase_value: [0, 1]        # zero or one value: no spread
+    prior_std_gap_days: [2, 2]              # one gap: no spread (with 0-1 purchases there is no gap: stays NaN)
 
 # X holds exactly these columns (plus any joined clientes columns). IDs, dates and targets never get in.
+# Left out as redundant (EDA 4.1-4.2): "Total Liquido" and "Total a Pagar" are exact linear combinations of the
+# other amounts, and "prior_mean_purchase_value" is prior_total_spend / prior_purchase_count.
 features:
   numeric:
     # monetary (current purchase)
-    - "Total a Pagar"
     - "Total Bruto"
-    - "Total Liquido"
     - "Total Imp_"
     - "Total Portes"
     - "Total Desc_ Global"
@@ -41,7 +53,6 @@ features:
     - "customer_tenure_days"
     - "prior_purchase_count"
     - "prior_total_spend"
-    - "prior_mean_purchase_value"
     - "prior_std_purchase_value"
     - "prior_min_purchase_value"
     - "prior_max_purchase_value"
@@ -61,7 +72,16 @@ features:
   categorical: ["payment_type", "salesperson", "commercial_zone", "transport_method", "warehouse", "document_series"]
 
 preprocessing:
-  numeric_imputer: "median"
+  # Structural gaps (EDA 6.1): history values that don't exist yet, e.g. days since the previous purchase on a
+  # first purchase. keep_nan: left as NaN, for models that handle NaN (needs numeric_imputer: none).
+  # constant_with_flags: filled with structural_fill_value, plus the flags is_first_purchase and no_prior_gap.
+  structural_gaps: "keep_nan"               # keep_nan | constant_with_flags
+  structural_gap_min_prior:                 # column: fewest prior purchases for the value to exist
+    days_since_previous_purchase: 1
+    prior_mean_gap_days: 2
+    prior_std_gap_days: 2                   # with exactly 2 it is 0, filled in cleaning
+  structural_fill_value: -1
+  numeric_imputer: "none"                   # none | median | mean (the ~3% MCAR gaps, EDA 6.3)
   categorical_imputer: "most_frequent"
   encoder: "onehot"                         # onehot | ordinal
   scaler: "none"                            # none | standard | minmax | robust
