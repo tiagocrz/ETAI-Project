@@ -1,6 +1,6 @@
 """Model registry and the full Pipeline: features -> structural -> prep -> select -> model."""
 from sklearn.dummy import DummyClassifier
-from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
+from sklearn.ensemble import GradientBoostingClassifier, HistGradientBoostingClassifier, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 
@@ -13,6 +13,7 @@ _MODELS = {
         "random_forest": RandomForestClassifier,
         "logistic_regression": LogisticRegression,
         "gradient_boosting": GradientBoostingClassifier,
+        "hist_gradient_boosting": HistGradientBoostingClassifier,  # faster: bins features into histograms
     },
     "regression": {},  # TODO: add regression models
 }

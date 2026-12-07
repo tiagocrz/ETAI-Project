@@ -50,7 +50,7 @@ def parse_args():
     predict_parser = commands.add_parser("predict", help="load the saved model and write the Kaggle CSV")
     predict_parser.add_argument("--config", default=str(BASE_CONFIG))
 
-    compare_parser = commands.add_parser("compare", help="corrected paired t-test between two stratified_group runs")
+    compare_parser = commands.add_parser("compare", help="fold-by-fold comparison of two runs on the same folds")
     compare_parser.add_argument("--runs", nargs=2, required=True, metavar="TIMESTAMP",
                                 help="timestamps of two runs, e.g. 2026-11-30T12-39-22 (see results/runs/)")
     compare_parser.add_argument("--metric", default="f1")
@@ -66,9 +66,7 @@ def main():
     elif args.command == "predict":
         run_predict(cfg)
     elif args.command == "compare":
-        result = compare_runs(cfg, *args.runs, args.metric)
-        print(f"{args.metric}: mean difference (first - second) {result['mean_diff']:+.4f}, "
-              f"first wins {result['wins']} folds, t = {result['t']:.3f}, p = {result['p_value']:.4f}")
+        compare_runs(cfg, *args.runs, args.metric)
 
 
 if __name__ == "__main__":

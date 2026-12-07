@@ -1,6 +1,6 @@
 """
 Scorers, cross-validation and nested cross-validation, shared by both tasks; run records, the
-scoreboard and the corrected paired t-test that compares runs.
+scoreboard and the fold-by-fold comparison of two runs.
 """
 import hashlib
 import json
@@ -8,7 +8,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy import stats
 from sklearn.metrics import fbeta_score, get_scorer, make_scorer
 from sklearn.model_selection import cross_validate
 
@@ -97,42 +96,22 @@ def nested_cross_validate(task: str, cfg: dict, X, y, groups, outer_cv, inner_cv
 
 def fold_sizes(cfg: dict, dates, train_idx, val_idx) -> dict:
     """
-    Training and validation rows of one fold (their ratio is what the corrected paired test needs) and,
-    for the time split, the dates that delimit the training and validation blocks.
+    Training and validation rows of one fold, and the dates that delimit its training and validation
+    blocks (shown in the fold table and by `compare`).
     """
-    sizes = {"train_rows": len(train_idx), "val_rows": len(val_idx)}
-    if cfg["cv"]["strategy"] == "time_series":
-        sizes.update(train_end=dates.iloc[train_idx].max().date(), val_start=dates.iloc[val_idx].min().date(),
-                     val_end=dates.iloc[val_idx].max().date())
-    return sizes
+    return {"train_rows": len(train_idx), "val_rows": len(val_idx),
+            "train_end": dates.iloc[train_idx].max().date(), "val_start": dates.iloc[val_idx].min().date(),
+            "val_end": dates.iloc[val_idx].max().date()}
 
 
 def folds_fingerprint(X, folds) -> str:
     """
     Short hash of the row labels in the training and validation part of every outer fold, in order. Two
-    runs share it only if they used exactly the same folds (same strategy, n_splits, seed, gap and cleaned
-    data), which is what a paired comparison of their fold scores requires.
+    runs share it only if they used exactly the same folds (same strategy, n_splits, gap and cleaned data),
+    which is what a fold-by-fold comparison of their scores requires.
     """
     labels = [[list(map(str, X.index[idx])) for idx in fold] for fold in folds]
     return hashlib.sha1(json.dumps(labels).encode()).hexdigest()[:10]
-
-
-def corrected_paired_test(scores_a, scores_b, test_train_ratio: float) -> dict:
-    """
-    Corrected paired t-test (Nadeau & Bengio, 2003) for two models scored on the same CV folds.
-    Folds share most of their training rows, so their scores are correlated and the plain
-    t-test is overconfident; the variance of the differences is inflated by `test_train_ratio`
-    (validation rows / training rows per fold: about 1 / (k - 1) for k-fold).
-
-    Returns the mean difference (a - b), the folds where a scores higher, t and the two-sided
-    p-value. From the course helpers.
-    """
-    diff = np.asarray(scores_a, dtype=float) - np.asarray(scores_b, dtype=float)
-    k = len(diff)
-    se = np.sqrt((1 / k + test_train_ratio) * diff.var(ddof=1))
-    t = float(diff.mean() / se) if se > 0 else 0.0
-    p_value = float(2 * stats.t.sf(abs(t), df=k - 1))
-    return {"mean_diff": float(diff.mean()), "wins": f"{int((diff > 0).sum())}/{k}", "t": t, "p_value": p_value}
 
 
 def run_path(cfg: dict, timestamp: str) -> Path:
@@ -150,23 +129,33 @@ def load_run(cfg: dict, timestamp: str) -> dict:
         return json.load(f)
 
 
-def compare_runs(cfg: dict, timestamp_a: str, timestamp_b: str, metric: str) -> dict:
+def compare_runs(cfg: dict, timestamp_a: str, timestamp_b: str, metric: str) -> pd.DataFrame:
     """
-    Corrected paired t-test on `metric` between two saved run records, given by their timestamps.
-    Only stratified_group runs on the same outer folds can be compared: the test assumes folds that are
-    random resamples of the data, which expanding time-series folds are not.
+    Fold-by-fold comparison of `metric` between two saved runs, given by their timestamps: one row per
+    validation year with both scores and their difference (a - b), then the mean difference and the
+    years where a scores higher. No p-value: the yearly folds are few, ordered in time and share most of
+    their training rows, so the comparison is read per year (is a better in every period, or only in some?).
+    Only runs on exactly the same folds can be compared.
     """
     a, b = load_run(cfg, timestamp_a), load_run(cfg, timestamp_b)
-    if a["cv_strategy"] != "stratified_group" or b["cv_strategy"] != "stratified_group":
-        raise ValueError(f"Cannot compare a {a['cv_strategy']} run with a {b['cv_strategy']} run: the corrected "
-                         "paired t-test only applies to stratified_group runs (time-series folds are not random "
-                         "resamples).")
+    for run, stamp in ((a, timestamp_a), (b, timestamp_b)):
+        if run["cv_strategy"] != "time_series":
+            raise ValueError(f"Run {stamp} used cv.strategy {run['cv_strategy']}, which no longer exists: "
+                             "retrain it with the time split.")
     if a["folds_id"] != b["folds_id"]:
-        raise ValueError("The runs used different outer folds (n_splits, seed or the cleaned data changed): "
-                         "rerun one of them with the other's settings.")
+        raise ValueError("The runs used different folds (cv.n_splits, cv.time_gap / time_gap_days or the cleaned "
+                         "data changed): rerun one of them with the other's settings.")
     folds_a, folds_b = pd.DataFrame(a["folds"]), pd.DataFrame(b["folds"])
-    test_train_ratio = float((folds_a["val_rows"] / folds_a["train_rows"]).mean())
-    return corrected_paired_test(folds_a[metric], folds_b[metric], test_train_ratio)
+    table = folds_a[["fold", "val_start", "val_end"]].copy()
+    table["a"], table["b"] = folds_a[metric], folds_b[metric]
+    table["difference"] = table["a"] - table["b"]
+
+    print(f"{metric}, fold by fold:  a = {timestamp_a} ({a['model_type']}),  b = {timestamp_b} ({b['model_type']})")
+    print(table.round(4).to_string(index=False))
+    diff = table["difference"]
+    print(f"Mean difference (a - b): {diff.mean():+.4f} ± {diff.std(ddof=1):.4f} (std over folds); "
+          f"a scores higher in {int((diff > 0).sum())} of {len(diff)} validation years.")
+    return table
 
 
 def save_run(task: str, cfg: dict, run: dict) -> Path:

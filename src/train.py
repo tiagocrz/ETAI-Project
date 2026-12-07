@@ -1,6 +1,5 @@
 """
-Training: one flow for every `cv.strategy` (stratified_group or time_series), which only picks the
-splitter. Nested CV of the "tune + threshold + fit" procedure, final tuning on all rows, refit, save
+Training: one flow, with the time-ordered splitter of `cv.strategy`. Nested CV of the "tune + threshold + fit" procedure, final tuning on all rows, refit, save
 the model and a run record.
 """
 import hashlib
@@ -64,8 +63,7 @@ def describe_cv(cfg: dict) -> str:
     cv = cfg["cv"]
     inner = cv.get("inner_n_splits") or cv["n_splits"]
     text = f"{cv['strategy']}, {cv['n_splits']} outer x {inner} inner folds"
-    if cv["strategy"] == "time_series":
-        text += f", {cv['time_gap_days']}-day gap" if cv["time_gap"] else ", no gap"
+    text += f", {cv['time_gap_days']}-day gap" if cv["time_gap"] else ", no gap"
     return text
 
 
@@ -77,7 +75,7 @@ def train(task: str, cfg: dict):
          strategy) and scores the result on its validation part;
       2. the search runs once more on all rows to pick the final params;
       3. the final model is refit on all rows with its threshold and saved, with a run record that
-         later comparisons (corrected paired t-test) read.
+         later comparisons (`python main.py compare`) read.
     """
     if task == "regression":
         raise NotImplementedError("TODO: train the regressor on rows with repeat_purchase_90d == 1")
@@ -108,7 +106,7 @@ def train(task: str, cfg: dict):
         "config_hash": config_hash(cfg),
         "model_type": model_type,
         "cv_strategy": cfg["cv"]["strategy"],
-        "time_gap": cfg["cv"]["time_gap"] if cfg["cv"]["strategy"] == "time_series" else None,
+        "time_gap": cfg["cv"]["time_gap"],
         "folds_id": folds_id,                       # identical only for runs on the same outer folds
         "best_params": best_params,
         "threshold": threshold,

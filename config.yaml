@@ -14,7 +14,7 @@ data:
   targets:
     classification: "repeat_purchase_90d"
     regression: "spend_next_90d"            # never a feature
-  clientes_columns: []                      # columns joined from clientes.csv; empty = no join (TODO: pick in EDA)
+  clientes_columns: ["commercial_region", "customer_since_year"]                      # columns joined from clientes.csv; empty = no join (TODO: pick in EDA)
 
 cleaning:
   # Counts are float in train only because of NaNs; cast to float everywhere so dtypes match.
@@ -93,25 +93,30 @@ selection:
 cv:
   # Picks the splitter for every loop (nested CV outer + inner, threshold tuning, final search); the training
   # flow is the same: nested CV with tuning and threshold tuning, then tune on all rows, refit and save.
-  # stratified_group: StratifiedGroupKFold on customer_id | time_series: expanding folds in date order
-  # Only stratified_group runs can be compared with `python main.py compare` (corrected paired t-test).
-  strategy: "stratified_group"
-  n_splits: 5                               # outer loop
-  inner_n_splits: null                      # inner loop + threshold tuning; null = n_splits
-                                            # (time_series with gap and 5 outer folds needs <= 3: the first
-                                            # outer fold is too short for more)
-  time_gap: true                            # time_series only: true = drop training rows within time_gap_days
+  # time_series: expanding yearly folds; 12-month blocks counted back from the last training date, the last
+  #   n_splits blocks are validated in turn, each trained on all older years. Always time-ordered: test.csv
+  #   holds later purchases. `python main.py compare` shows two runs on the same folds year by year.
+  strategy: "time_series"
+  n_splits: 5                               # outer loop (time_series: the last 5 years are validated)
+  inner_n_splits: 3                      # inner loop + threshold tuning; null = n_splits
+                                            # time_series: set 3 (the last 3 years of each outer-training part);
+                                            # outer fold 1 has only 5 yearly blocks, so 5 is impossible and 4
+                                            # leaves an inner fold of ~4 months after the gap
+  time_gap: true                            # true = drop training rows within time_gap_days
                                             # of each validation block, false = no gap
-  time_gap_days: 98                         # gap between train.csv and test.csv (measured in the notebook)
+  time_gap_days: 90                         # target gap
   metrics: ["roc_auc", "accuracy", "f1", "balanced_accuracy"]
 
 models:
   classification:
-    type: "gradient_boosting"                   # random_forest | gradient_boosting | logistic_regression | dummy
+    type: "hist_gradient_boosting"                   # random_forest | gradient_boosting | hist_gradient_boosting | logistic_regression | dummy
     # Fixed params per model type: only the entry of `type` is used, and tuned params overwrite these.
     params:
       random_forest: {random_state: 42}
       gradient_boosting: {n_estimators: 300, learning_rate: 0.05, max_depth: 3}
+      # early_stopping off: a fixed number of trees, chosen by the search (sklearn's "auto" would switch it on
+      # only above 10,000 rows, and would hold out part of each training fold)
+      hist_gradient_boosting: {max_iter: 300, learning_rate: 0.05, early_stopping: false}
   regression:
     type: null                              # TODO: regression models
 
@@ -137,6 +142,14 @@ tuning:
       min_samples_leaf: {type: int, low: 1, high: 50}       # larger = smoother leaves, less overfitting
       subsample: {type: float, low: 0.5, high: 1.0}         # rows sampled per tree (< 1: stochastic boosting)
       max_features: {type: categorical, choices: [null, "sqrt", 0.5]}  # features tried per split; null = all
+    hist_gradient_boosting:
+      max_iter: {type: int, low: 100, high: 800}            # number of trees
+      learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
+      max_leaf_nodes: {type: int, low: 8, high: 64}         # tree size (grows leaf-wise, not by depth)
+      min_samples_leaf: {type: int, low: 10, high: 100}     # larger = smoother leaves, less overfitting
+      l2_regularization: {type: float, low: 0.001, high: 10.0, log: true}  # penalty on leaf values
+      max_features: {type: float, low: 0.5, high: 1.0}      # share of features tried per split
+      class_weight: {type: categorical, choices: [null, "balanced"]}
 
 threshold:
   method: "tuned"   # tuned: F1-best cut on the inner CV folds (TunedThresholdClassifierCV) | fixed: use `value`

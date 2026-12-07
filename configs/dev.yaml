@@ -7,6 +7,7 @@ models:
     params:
       random_forest: {n_estimators: 50}
       gradient_boosting: {n_estimators: 50}
+      hist_gradient_boosting: {max_iter: 50}
 
 tuning:
   n_trials: 5
