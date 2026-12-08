@@ -13,6 +13,7 @@ from sklearn.model_selection import cross_validate
 
 from src.data import ROOT
 from src.models import build_pipeline
+from src.splitting import describe_window
 from src.tuning import fit_with_threshold, tune_pipeline
 
 
@@ -106,11 +107,12 @@ def fold_sizes(cfg: dict, dates, train_idx, val_idx) -> dict:
 
 def folds_fingerprint(X, folds) -> str:
     """
-    Short hash of the row labels in the training and validation part of every outer fold, in order. Two
-    runs share it only if they used exactly the same folds (same strategy, n_splits, gap and cleaned data),
-    which is what a fold-by-fold comparison of their scores requires.
+    Short hash of the row labels in the validation part of every outer fold, in order. Two runs share it
+    only if they were scored on exactly the same rows per fold (same n_splits and cleaned data), which is
+    what a fold-by-fold comparison requires. Training rows are left out on purpose: runs that train
+    differently (expanding vs sliding window, with or without gap) stay comparable on the same years.
     """
-    labels = [[list(map(str, X.index[idx])) for idx in fold] for fold in folds]
+    labels = [list(map(str, X.index[val_idx])) for _, val_idx in folds]
     return hashlib.sha1(json.dumps(labels).encode()).hexdigest()[:10]
 
 
@@ -135,7 +137,8 @@ def compare_runs(cfg: dict, timestamp_a: str, timestamp_b: str, metric: str) -> 
     validation year with both scores and their difference (a - b), then the mean difference and the
     years where a scores higher. No p-value: the yearly folds are few, ordered in time and share most of
     their training rows, so the comparison is read per year (is a better in every period, or only in some?).
-    Only runs on exactly the same folds can be compared.
+    Only runs validated on the same rows per fold can be compared; when they trained differently (window,
+    gap), that is printed, since it is often the point of the comparison.
     """
     a, b = load_run(cfg, timestamp_a), load_run(cfg, timestamp_b)
     for run, stamp in ((a, timestamp_a), (b, timestamp_b)):
@@ -143,19 +146,28 @@ def compare_runs(cfg: dict, timestamp_a: str, timestamp_b: str, metric: str) -> 
             raise ValueError(f"Run {stamp} used cv.strategy {run['cv_strategy']}, which no longer exists: "
                              "retrain it with the time split.")
     if a["folds_id"] != b["folds_id"]:
-        raise ValueError("The runs used different folds (cv.n_splits, cv.time_gap / time_gap_days or the cleaned "
-                         "data changed): rerun one of them with the other's settings.")
+        raise ValueError("The runs were validated on different folds (cv.n_splits or the cleaned data changed): "
+                         "rerun one of them with the other's settings.")
     folds_a, folds_b = pd.DataFrame(a["folds"]), pd.DataFrame(b["folds"])
     table = folds_a[["fold", "val_start", "val_end"]].copy()
     table["a"], table["b"] = folds_a[metric], folds_b[metric]
     table["difference"] = table["a"] - table["b"]
 
     print(f"{metric}, fold by fold:  a = {timestamp_a} ({a['model_type']}),  b = {timestamp_b} ({b['model_type']})")
+    training = [training_text(run) for run in (a, b)]
+    if training[0] != training[1]:
+        print(f"Training differs: a = {training[0]}, b = {training[1]}")
     print(table.round(4).to_string(index=False))
     diff = table["difference"]
     print(f"Mean difference (a - b): {diff.mean():+.4f} ± {diff.std(ddof=1):.4f} (std over folds); "
           f"a scores higher in {int((diff > 0).sum())} of {len(diff)} validation years.")
     return table
+
+
+def training_text(run: dict) -> str:
+    """How a run built its training folds: window and gap (records saved before the window option: expanding)."""
+    gap = "gap" if run.get("time_gap") else "no gap"
+    return f"{describe_window(run.get('window_years'))}, {gap}"
 
 
 def save_run(task: str, cfg: dict, run: dict) -> Path:
@@ -177,7 +189,8 @@ def save_run(task: str, cfg: dict, run: dict) -> Path:
 def append_scoreboard(task: str, cfg: dict, run: dict, run_path: Path):
     """Appends one row per run to results_dir/runs_<task>.csv: when, which settings, and mean/std per metric."""
     row = {"timestamp": run["trained_at"], "config_hash": run["config_hash"], "model": run["model_type"],
-           "cv_strategy": run["cv_strategy"], "time_gap": "" if run["time_gap"] is None else str(run["time_gap"]), "folds_id": run["folds_id"],
+           "cv_strategy": run["cv_strategy"], "time_gap": "" if run["time_gap"] is None else str(run["time_gap"]),
+           "window_years": run.get("window_years") or "", "folds_id": run["folds_id"],
            "threshold": run["threshold"], "run_file": run_path.name}
     for name, s in run["cv_scores"].items():
         row[f"{name}_mean"], row[f"{name}_std"] = s["mean"], s["std"]

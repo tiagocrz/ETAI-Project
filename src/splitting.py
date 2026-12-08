@@ -2,9 +2,9 @@
 CV splitters, picked by `cv.strategy`. The same splitter serves the outer and inner loops of nested CV
 and the threshold tuning. Folds are always time-ordered, because test.csv holds later purchases and a
 shuffled split would train on purchases after the ones it validates:
-  - time_series: expanding yearly folds (the test set holds later purchases): the last `n_splits`
-    12-month blocks are validated in turn, each trained on all older years, with an optional
-    train-validation gap in days (`cv.time_gap`).
+  - time_series: yearly folds (the test set holds later purchases): the last `n_splits` 12-month blocks
+    are validated in turn, each trained on all older years (expanding) or on the `cv.window_years` most
+    recent ones (sliding), with an optional train-validation gap in days (`cv.time_gap`).
 """
 import numpy as np
 import pandas as pd
@@ -13,9 +13,10 @@ from sklearn.model_selection import TimeSeriesSplit
 
 class TimeGapSplit:
     """
-    Expanding yearly folds. Every row gets a 12-month block, counted back from the latest training date
+    Yearly folds. Every row gets a 12-month block, counted back from the latest training date
     (0 = the most recent year), and TimeSeriesSplit runs over the sorted blocks with one block per
-    validation fold: the last `n_splits` years are validated in turn, each trained on all older years.
+    validation fold: the last `n_splits` years are validated in turn, each trained on all older years
+    or, with `window_years`, only on that many years right before it (sliding window).
     With `gap_days` > 0, training rows dated less than `gap_days` before the first validation date are
     dropped, like the gap between train.csv and test.csv (TimeSeriesSplit's own `gap` would count whole
     years). Rows without a date are left out of every fold.
@@ -25,11 +26,12 @@ class TimeGapSplit:
     within that subset.
     """
 
-    def __init__(self, dates: pd.Series, n_splits: int, gap_days: int):
+    def __init__(self, dates: pd.Series, n_splits: int, gap_days: int, window_years: int = None):
         self.dates = pd.to_datetime(dates)
-        self.blocks = np.floor((self.dates.max() - self.dates).dt.days / 365.25)  # NaN for rows without a date
+        self.blocks = year_blocks(self.dates)
         self.n_splits = n_splits
         self.gap_days = gap_days
+        self.window_years = window_years
 
     def get_n_splits(self, X=None, y=None, groups=None) -> int:
         return self.n_splits
@@ -39,10 +41,13 @@ class TimeGapSplit:
         blocks = self.blocks.loc[X.index].to_numpy()
         years = np.unique(blocks[~np.isnan(blocks)])[::-1]  # oldest year first
         try:
-            year_folds = list(TimeSeriesSplit(self.n_splits, test_size=1).split(years))
+            # max_train_size counts blocks, so it keeps the `window_years` most recent years (None = all)
+            year_folds = list(TimeSeriesSplit(self.n_splits, test_size=1, max_train_size=self.window_years)
+                              .split(years))
         except ValueError as error:
             raise ValueError(f"{len(years)} yearly blocks cannot give {self.n_splits} validation years plus a "
-                             "training year. Lower cv.n_splits / cv.inner_n_splits.") from error
+                             "training year. Lower cv.n_splits / cv.inner_n_splits (with a sliding window, "
+                             "inner_n_splits must be at most cv.window_years - 1).") from error
         gap = np.timedelta64(self.gap_days, "D")
         for train_years, val_years in year_folds:
             train_idx = np.flatnonzero(np.isin(blocks, years[train_years]))
@@ -61,12 +66,36 @@ class TimeGapSplit:
             return
         raise ValueError(
             f"Yearly time split of {n_rows} rows into {self.n_splits} folds with a {self.gap_days}-day gap "
-            f"leaves a fold with {problem}. Lower cv.n_splits / cv.inner_n_splits or set cv.time_gap: false.")
+            f"leaves a fold with {problem}. Lower cv.n_splits / cv.inner_n_splits, raise cv.window_years or set "
+            "cv.time_gap: false.")
+
+
+def year_blocks(dates: pd.Series) -> pd.Series:
+    """12-month block of every row, counted back from the latest date (0 = most recent year; NaN = no date)."""
+    dates = pd.to_datetime(dates)
+    return np.floor((dates.max() - dates).dt.days / 365.25)
+
+
+def describe_window(window_years) -> str:
+    """'expanding window' or 'sliding 3-year window', for printed output and comparisons."""
+    return f"sliding {window_years}-year window" if window_years else "expanding window"
+
+
+def window_rows(cfg: dict, dates: pd.Series) -> pd.Series:
+    """
+    Rows the final model is trained on: all of them for the expanding window, or only those in the
+    `cv.window_years` most recent yearly blocks, the same rule each CV fold follows, so the CV estimate
+    describes the saved model. Rows without a date are kept only by the expanding window.
+    """
+    window = cfg["cv"].get("window_years")
+    if not window:
+        return pd.Series(True, index=dates.index)
+    return year_blocks(dates) < window
 
 
 def _time_series(cfg: dict, dates: pd.Series, n_splits: int) -> TimeGapSplit:
     gap_days = cfg["cv"]["time_gap_days"] if cfg["cv"]["time_gap"] else 0
-    return TimeGapSplit(dates, n_splits, gap_days)
+    return TimeGapSplit(dates, n_splits, gap_days, cfg["cv"].get("window_years"))
 
 
 _SPLITTERS = {

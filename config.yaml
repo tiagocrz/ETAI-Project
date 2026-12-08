@@ -105,11 +105,15 @@ cv:
   time_gap: true                            # true = drop training rows within time_gap_days
                                             # of each validation block, false = no gap
   time_gap_days: 90                         # target gap
+  window_years: 6                        # null = expanding (each fold trains on all older years); W = sliding:
+                                            # only the W years before each validation year, and the final model
+                                            # only on the last W years. Needs inner_n_splits <= W - 1 (the inner
+                                            # loop splits those W years, so inner folds train on 1 to W-1 years)
   metrics: ["roc_auc", "accuracy", "f1", "balanced_accuracy"]
 
 models:
   classification:
-    type: "hist_gradient_boosting"                   # random_forest | gradient_boosting | hist_gradient_boosting | logistic_regression | dummy
+    type: "gradient_boosting"                   # random_forest | gradient_boosting | hist_gradient_boosting | logistic_regression | dummy
     # Fixed params per model type: only the entry of `type` is used, and tuned params overwrite these.
     params:
       random_forest: {random_state: 42}
@@ -124,7 +128,7 @@ models:
 # params go to the "model" step. Used by both cv strategies (inner loop and final search).
 tuning:
   enabled: true
-  n_trials: 20                              # Optuna trials per search
+  n_trials: 40                              # Optuna trials per search
   metric: "roc_auc"                         # either roc_auc or balanced_accuracy
   sampler: "tpe"                            # tpe | random | grid (grid: small search spaces only)
   search_spaces:
@@ -139,7 +143,7 @@ tuning:
       n_estimators: {type: int, low: 100, high: 800}
       learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
       max_depth: {type: int, low: 2, high: 6}
-      min_samples_leaf: {type: int, low: 1, high: 50}       # larger = smoother leaves, less overfitting
+      min_samples_leaf: {type: int, low: 1, high: 70}       # larger = smoother leaves, less overfitting
       subsample: {type: float, low: 0.5, high: 1.0}         # rows sampled per tree (< 1: stochastic boosting)
       max_features: {type: categorical, choices: [null, "sqrt", 0.5]}  # features tried per split; null = all
     hist_gradient_boosting:

@@ -1,6 +1,7 @@
 """
-Training: one flow, with the time-ordered splitter of `cv.strategy`. Nested CV of the "tune + threshold + fit" procedure, final tuning on all rows, refit, save
-the model and a run record.
+Training: one flow, with the time-ordered splitter of `cv.strategy`. Nested CV of the "tune + threshold +
+fit" procedure, final tuning on all rows (or the last `cv.window_years`), refit, save the model and a run
+record.
 """
 import hashlib
 import json
@@ -12,7 +13,7 @@ from src.cleaning import clean, drop_duplicate_rows, drop_empty_rows
 from src.data import ROOT, join_clientes, load_raw, split_xyg
 from src.evaluate import build_scorers, nested_cross_validate, save_run, summarize_folds
 from src.models import build_pipeline
-from src.splitting import build_cv
+from src.splitting import build_cv, describe_window, window_rows
 from src.tuning import fit_with_threshold, tune_pipeline
 
 
@@ -64,7 +65,7 @@ def describe_cv(cfg: dict) -> str:
     inner = cv.get("inner_n_splits") or cv["n_splits"]
     text = f"{cv['strategy']}, {cv['n_splits']} outer x {inner} inner folds"
     text += f", {cv['time_gap_days']}-day gap" if cv["time_gap"] else ", no gap"
-    return text
+    return text + ", " + describe_window(cv.get("window_years"))
 
 
 def train(task: str, cfg: dict):
@@ -73,8 +74,9 @@ def train(task: str, cfg: dict):
       1. nested CV estimates the whole procedure without optimization bias: each outer fold tunes the
          params and the decision threshold on its training part only (the inner loop uses the same
          strategy) and scores the result on its validation part;
-      2. the search runs once more on all rows to pick the final params;
-      3. the final model is refit on all rows with its threshold and saved, with a run record that
+      2. the search runs once more to pick the final params, on all rows, or with a sliding window
+         (`cv.window_years`) only on the last W years, the same rule every CV fold follows;
+      3. the final model is refit on those rows with its threshold and saved, with a run record that
          later comparisons (`python main.py compare`) read.
     """
     if task == "regression":
@@ -91,14 +93,18 @@ def train(task: str, cfg: dict):
     cv_scores = summarize_folds(fold_scores, scorers)
     print_scores(cv_scores, f"{model_type}, nested CV (mean ± std over outer folds):")
 
-    best_params, tuning_score = tune_pipeline(task, cfg, X, y, groups, inner_cv)
-    print(f"Final params (searched on all rows): {best_params}")
-    model, threshold = fit_with_threshold(build_pipeline(task, cfg).set_params(**best_params), cfg, X, y, groups,
-                                          inner_cv)
+    window = cfg["cv"].get("window_years")
+    keep = window_rows(cfg, dates)
+    X_fit, y_fit, g_fit = X[keep], y[keep], groups[keep]
+    rows_text = f"the last {window} years ({len(X_fit)} rows)" if window else "all rows"
+    best_params, tuning_score = tune_pipeline(task, cfg, X_fit, y_fit, g_fit, inner_cv)
+    print(f"Final params (searched on {rows_text}): {best_params}")
+    model, threshold = fit_with_threshold(build_pipeline(task, cfg).set_params(**best_params), cfg, X_fit, y_fit,
+                                          g_fit, inner_cv)
     threshold_score = getattr(model, "best_score_", None)  # only the tuned method has one
     print(f"Decision threshold ({cfg['threshold']['method']}): {threshold:.3f}"
           + ("" if threshold_score is None else f", {cfg['threshold']['metric']} {threshold_score:.3f} on inner CV")
-          + f". All-positive baseline F1: {2 * y.mean() / (1 + y.mean()):.3f}")
+          + f". All-positive baseline F1: {2 * y_fit.mean() / (1 + y_fit.mean()):.3f}")
 
     run = {
         "task": task,
@@ -107,7 +113,8 @@ def train(task: str, cfg: dict):
         "model_type": model_type,
         "cv_strategy": cfg["cv"]["strategy"],
         "time_gap": cfg["cv"]["time_gap"],
-        "folds_id": folds_id,                       # identical only for runs on the same outer folds
+        "window_years": window,                     # None = expanding window
+        "folds_id": folds_id,                       # identical only for runs on the same validation folds
         "best_params": best_params,
         "threshold": threshold,
         "cv_scores": cv_scores,                     # nested CV: the honest estimate

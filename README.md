@@ -48,7 +48,9 @@ scores and their difference (first − second), then the mean difference and in 
 higher. There is no p-value: the yearly folds are few and ordered in time, so read whether one run is better in
 every period or only in some.
 
-The comparison only works when both runs share the same `folds_id`, i.e. the same `cv.n_splits`, `cv.time_gap` /
-`cv.time_gap_days` and cleaned data. Check this in `runs_classification.csv`.
+The comparison only works when both runs were validated on the same rows, i.e. they share the same `folds_id`
+(same `cv.n_splits` and cleaned data). Check this in `runs_classification.csv`. How the runs *trained* may differ:
+comparing a sliding-window run (`cv.window_years: 3`) with an expanding one (`cv.window_years: null`) is how to test
+whether dropping older years helps, and `compare` prints that line ("Training differs: …") when it applies.
 
 To compare two models, change only the model or its settings in `config.yaml` between the two `train` runs.
