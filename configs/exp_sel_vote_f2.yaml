@@ -1,0 +1,10 @@
+# Like exp_sel_vote.yaml, with a higher bar for the tree votes (2 x mean importance).
+selection:
+  type: "vote"
+  params:
+    vote: {min_votes: 2, importance_factor: 2.0}
+tuning:
+  enabled: false
+output:
+  models_dir: "models/exp_sel_vote_f2"
+  results_dir: "results/exp_sel"

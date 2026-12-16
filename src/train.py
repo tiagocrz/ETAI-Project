@@ -5,6 +5,8 @@ record.
 """
 import hashlib
 import json
+import shutil  ## FEATURE SELECTION
+import tempfile  ## FEATURE SELECTION
 from datetime import datetime
 
 import joblib
@@ -82,13 +84,17 @@ def train(task: str, cfg: dict):
     if task == "regression":
         raise NotImplementedError("TODO: train the regressor on rows with repeat_purchase_90d == 1")
     X, y, groups, dates = load_training_data(cfg, task)
+    ## FEATURE SELECTION - INICIO: pasta de cache do pipeline (so existe durante este treino; apagada no fim)
+    memory = tempfile.mkdtemp(prefix="pipeline_cache_")
+    ## FEATURE SELECTION - FIM
     scorers = build_scorers(cfg["cv"]["metrics"])
     outer_cv, inner_cv = build_cv(cfg, dates, "outer"), build_cv(cfg, dates, "inner")
     model_type = cfg["models"][task]["type"]
     tuning_text = f"{cfg['tuning']['n_trials']} trials per search" if cfg["tuning"]["enabled"] else "no tuning"
 
     print(f"Nested CV of {model_type} ({describe_cv(cfg)}, {tuning_text}):")
-    fold_scores, _, folds_id = nested_cross_validate(task, cfg, X, y, groups, outer_cv, inner_cv, scorers, dates)
+    fold_scores, _, folds_id = nested_cross_validate(task, cfg, X, y, groups, outer_cv, inner_cv, scorers, dates,
+                                                  memory)  ## FEATURE SELECTION
     print(fold_scores.round(3).to_string(index=False))
     cv_scores = summarize_folds(fold_scores, scorers)
     print_scores(cv_scores, f"{model_type}, nested CV (mean ± std over outer folds):")
@@ -97,14 +103,20 @@ def train(task: str, cfg: dict):
     keep = window_rows(cfg, dates)
     X_fit, y_fit, g_fit = X[keep], y[keep], groups[keep]
     rows_text = f"the last {window} years ({len(X_fit)} rows)" if window else "all rows"
-    best_params, tuning_score = tune_pipeline(task, cfg, X_fit, y_fit, g_fit, inner_cv)
+    best_params, tuning_score = tune_pipeline(task, cfg, X_fit, y_fit, g_fit, inner_cv, memory)  ## FEATURE SELECTION
     print(f"Final params (searched on {rows_text}): {best_params}")
-    model, threshold = fit_with_threshold(build_pipeline(task, cfg).set_params(**best_params), cfg, X_fit, y_fit,
+    model, threshold = fit_with_threshold(build_pipeline(task, cfg, memory).set_params(**best_params), cfg, X_fit, y_fit,  ## FEATURE SELECTION
                                           g_fit, inner_cv)
     threshold_score = getattr(model, "best_score_", None)  # only the tuned method has one
     print(f"Decision threshold ({cfg['threshold']['method']}): {threshold:.3f}"
           + ("" if threshold_score is None else f", {cfg['threshold']['metric']} {threshold_score:.3f} on inner CV")
           + f". All-positive baseline F1: {2 * y_fit.mean() / (1 + y_fit.mean()):.3f}")
+
+    ## FEATURE SELECTION - INICIO: quantas colunas o modelo final mantem; o modelo guardado nao pode apontar para a cache
+    print(f"Feature selection ({cfg['selection']['type']}): the final model keeps "
+          f"{len(model.estimator_[:-1].get_feature_names_out())} columns")
+    model.estimator_.set_params(memory=None)
+    ## FEATURE SELECTION - FIM
 
     run = {
         "task": task,
@@ -129,3 +141,4 @@ def train(task: str, cfg: dict):
     }
     save_model(model, meta, task, cfg)
     save_run(task, cfg, run)
+    shutil.rmtree(memory, ignore_errors=True)  ## FEATURE SELECTION (apaga a cache)

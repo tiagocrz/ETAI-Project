@@ -1,0 +1,9 @@
+# Feature-selection experiment: only the selector changes. Tuning off, so every run uses the same fixed
+# gradient_boosting params and the comparison isolates the effect of selection.
+selection:
+  type: "kbest_mi"
+tuning:
+  enabled: false
+output:
+  models_dir: "models/exp_sel_kbest_mi"
+  results_dir: "results/exp_sel"

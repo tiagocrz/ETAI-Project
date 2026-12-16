@@ -1,0 +1,10 @@
+# Like exp_sel_vote.yaml, with min_votes 3.
+selection:
+  type: "vote"
+  params:
+    vote: {min_votes: 3}
+tuning:
+  enabled: false
+output:
+  models_dir: "models/exp_sel_vote3"
+  results_dir: "results/exp_sel"

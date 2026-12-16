@@ -35,7 +35,7 @@ def build_model(task: str, cfg: dict):
     return model
 
 
-def build_pipeline(task: str, cfg: dict) -> Pipeline:
+def build_pipeline(task: str, cfg: dict, memory=None) -> Pipeline:  ## FEATURE SELECTION
     """
     Everything learned lives in this one Pipeline, so each CV fold re-fits all of it and the
     saved model is the whole recipe.
@@ -44,6 +44,6 @@ def build_pipeline(task: str, cfg: dict) -> Pipeline:
         ("features", "passthrough"),  # TODO: FeatureEngineer (src/features.py)
         ("structural", build_structural_step(cfg)),
         ("prep", build_preprocessor(cfg)),
-        ("select", build_selector(cfg)),
+        ("select", build_selector(cfg, task)),  ## FEATURE SELECTION
         ("model", build_model(task, cfg)),
-    ])
+    ], memory=memory)  ## FEATURE SELECTION

@@ -55,12 +55,18 @@ def _suggest(trial, name: str, spec: dict):
     raise ValueError(f"Unknown search-space type for {name}: {spec['type']}. Options: int, float, categorical")
 
 
-def tune_pipeline(task: str, cfg: dict, X, y, groups, cv):
+def tune_pipeline(task: str, cfg: dict, X, y, groups, cv, memory=None):  ## FEATURE SELECTION
     """
     Optuna study over `cfg["tuning"]["search_spaces"][<model type>]`: `tuning.n_trials` trials, each scored
     as the mean of `tuning.metric` over `cv` (grouped by `groups`), with the sampler of `tuning.sampler`
     seeded by `cfg["seed"]`. Only the search runs here; refitting is left to the caller, so nested CV and
     the final training refit on the rows they choose.
+
+    ## FEATURE SELECTION - INICIO
+    The search space of the selector (`selection.search_spaces[<selector type>]`, e.g. min_votes of the vote
+    selector) is searched together with the model's; its params come back as "select__<name>".
+    `memory` is the pipeline cache folder (see build_pipeline).
+    ## FEATURE SELECTION - FIM
 
     Returns (best_params, best_score): params as {"model__<name>": value}, ready for
     `pipeline.set_params(**best_params)`, and the mean CV score of the best trial (optimistic, because
@@ -72,6 +78,12 @@ def tune_pipeline(task: str, cfg: dict, X, y, groups, cv):
         return {}, None
     model_type = cfg["models"][task]["type"]
     space = tuning_cfg["search_spaces"].get(model_type)
+    ## FEATURE SELECTION - INICIO: junta o espaco de procura do seletor (nomes com prefixo select__)
+    selection_cfg = cfg["selection"]
+    selector_space = (selection_cfg.get("search_spaces") or {}).get(selection_cfg["type"]) or {}
+    space = {f"model__{name}": spec for name, spec in (space or {}).items()}
+    space.update({f"select__{name}": spec for name, spec in selector_space.items()})
+    ## FEATURE SELECTION - FIM
     if not space:
         print(f"No search space for {model_type}: using the config params as they are.")
         return {}, None
@@ -80,15 +92,15 @@ def tune_pipeline(task: str, cfg: dict, X, y, groups, cv):
         raise ValueError(f"Unknown tuning.sampler: {sampler_name}. Options: {list(_SAMPLERS)}")
 
     def objective(trial):
-        params = {f"model__{name}": _suggest(trial, name, spec) for name, spec in space.items()}
-        candidate = build_pipeline(task, cfg).set_params(**params)
+        params = {name: _suggest(trial, name, spec) for name, spec in space.items()}  ## FEATURE SELECTION (os nomes ja trazem o prefixo)
+        candidate = build_pipeline(task, cfg, memory).set_params(**params)  ## FEATURE SELECTION
         scores = cross_val_score(candidate, X, y, groups=groups, cv=cv, scoring=tuning_cfg["metric"], n_jobs=-1)
         trial.set_user_attr("std", float(scores.std(ddof=1)))
         return scores.mean()
 
     study = optuna.create_study(direction="maximize", sampler=_SAMPLERS[sampler_name](space, cfg["seed"]))
     study.optimize(objective, n_trials=tuning_cfg["n_trials"])
-    best_params = {f"model__{name}": value for name, value in study.best_params.items()}
+    best_params = dict(study.best_params)  ## FEATURE SELECTION (os nomes ja trazem o prefixo)
     return best_params, float(study.best_value)
 
 
