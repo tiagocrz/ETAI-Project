@@ -1,12 +1,14 @@
 """
-Structural gaps, imputation, encoding and scaling: the Pipeline's "structural" and "prep" steps.
+Structural gaps, skew transform, imputation, encoding and scaling: the Pipeline's "structural" and "prep" steps.
 """
 import numpy as np
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.compose import ColumnTransformer
-from sklearn.impute import SimpleImputer
+from sklearn.experimental import enable_iterative_imputer  # noqa: F401  (IterativeImputer is still experimental)
+from sklearn.impute import IterativeImputer, SimpleImputer
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import MinMaxScaler, OneHotEncoder, OrdinalEncoder, RobustScaler, StandardScaler
+from sklearn.preprocessing import (MinMaxScaler, OneHotEncoder, OrdinalEncoder, PowerTransformer, RobustScaler,
+                                   StandardScaler)
 
 FLAG_COLUMNS = ["is_first_purchase", "no_prior_gap"]
 
@@ -45,10 +47,21 @@ _STRUCTURAL_GAPS = {
     "constant_with_flags": lambda prep_cfg: StructuralGapFiller(prep_cfg["structural_gap_min_prior"],
                                                                 prep_cfg["structural_fill_value"]),
 }
+# Skewed columns (EDA 7.4), for models that use coefficients or distances. Yeo-Johnson fits one lambda per
+# column, keeps NaN as NaN (so it can run before the imputer) and accepts the structural -1. Scaling stays
+# with the scaler, hence standardize=False.
+_TRANSFORMS = {
+    "none": lambda: "passthrough",
+    "yeo_johnson": lambda: PowerTransformer(method="yeo-johnson", standardize=False),
+}
+# The ~3% MCAR gaps and the values blanked in cleaning (EDA 9). Each entry takes the seed. "iterative" predicts
+# each column with gaps from all the other numeric columns; in EDA 9.2 it guessed hidden values with 21-47% of
+# the median's error, so it is the choice for models that can't handle NaN.
 _NUMERIC_IMPUTERS = {
-    "median": lambda: SimpleImputer(strategy="median"),
-    "mean": lambda: SimpleImputer(strategy="mean"),
-    "none": lambda: "passthrough",                # leaves NaN for models that handle it natively
+    "iterative": lambda seed: IterativeImputer(random_state=seed),
+    "median": lambda seed: SimpleImputer(strategy="median"),
+    "mean": lambda seed: SimpleImputer(strategy="mean"),
+    "none": lambda seed: "passthrough",           # leaves NaN for models that handle it natively
 }
 _SCALERS = {
     "none": lambda: "passthrough",
@@ -74,14 +87,33 @@ def build_structural_step(cfg: dict):
     return _STRUCTURAL_GAPS[prep_cfg["structural_gaps"]](prep_cfg)
 
 
+def build_transform_step(prep_cfg: dict, numeric_columns: list) -> ColumnTransformer:
+    """
+    `numeric_transform` on the skewed columns (`transform_columns`, EDA 7.4); the other numeric columns
+    pass through unchanged. All numeric columns stay in one block, so the imputer after it sees every
+    one of them (EDA 9.2: without customer_tenure_days, days since previous purchase is guessed worse).
+    """
+    skewed = prep_cfg["transform_columns"]
+    not_numeric = [c for c in skewed if c not in numeric_columns]
+    if not_numeric:
+        raise ValueError(f"transform_columns must be numeric features; not found: {not_numeric}. "
+                         "Remove them from preprocessing.transform_columns in the config.")
+    return ColumnTransformer([("skewed", _TRANSFORMS[prep_cfg["numeric_transform"]](), skewed)],
+                             remainder="passthrough", verbose_feature_names_out=False)
+
+
 def build_preprocessor(cfg: dict) -> ColumnTransformer:
-    """Numeric columns: impute, then scale. Categorical columns: impute, then encode."""
+    """
+    Numeric columns: transform the skewed ones, then impute (on the transformed scale), then scale.
+    Categorical columns: impute, then encode.
+    """
     prep_cfg = cfg["preprocessing"]
     numeric_columns = list(cfg["features"]["numeric"])
     if prep_cfg["structural_gaps"] == "constant_with_flags":
         numeric_columns += FLAG_COLUMNS
     numeric_pipeline = Pipeline([
-        ("impute", _NUMERIC_IMPUTERS[prep_cfg["numeric_imputer"]]()),
+        ("transform", build_transform_step(prep_cfg, numeric_columns)),
+        ("impute", _NUMERIC_IMPUTERS[prep_cfg["numeric_imputer"]](cfg["seed"])),
         ("scale", _SCALERS[prep_cfg["scaler"]]()),
     ])
     categorical_pipeline = Pipeline([

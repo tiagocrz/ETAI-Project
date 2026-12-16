@@ -81,8 +81,37 @@ preprocessing:
     prior_mean_gap_days: 2
     prior_std_gap_days: 2                   # with exactly 2 it is 0, filled in cleaning
   structural_fill_value: -1
-  numeric_imputer: "none"                   # none | median | mean (the ~3% MCAR gaps, EDA 6.3)
-  categorical_imputer: "most_frequent"
+  # Skewed columns (EDA 7.4): for models that use coefficients or distances. Trees only use the order of the
+  # values, so they keep "none". Yeo-Johnson picks one lambda per column, fitted on each fold's training rows.
+  numeric_transform: "none"                 # none | yeo_johnson
+  transform_columns:                        # skewness > 1, and Yeo-Johnson brings it within [-1, 1] (EDA 7.4)
+    # Not listed: "Total Portes", "Total Desc_ Global", "invoice_count_current_purchase" (no transform fixes
+    # them), "customer_tenure_days", "random_noise" (already about symmetric)
+    - "Total Bruto"
+    - "Total Imp_"
+    - "Total Desc_ Linha"
+    - "Custo"
+    - "N_ Detalhes"
+    - "days_since_previous_purchase"
+    - "prior_purchase_count"
+    - "prior_total_spend"
+    - "prior_std_purchase_value"
+    - "prior_min_purchase_value"
+    - "prior_max_purchase_value"
+    - "prior_mean_gap_days"
+    - "prior_std_gap_days"
+    - "purchase_count_30d"
+    - "spend_30d"
+    - "purchase_count_90d"
+    - "spend_90d"
+    - "purchase_count_180d"
+    - "spend_180d"
+    - "purchase_count_365d"
+    - "spend_365d"
+  # The ~3% MCAR gaps and the values blanked in cleaning (EDA 9). Trees: none (they keep NaN; needs keep_nan).
+  # Other models: iterative, with constant_with_flags (EDA 9.2: 21-47% of the median's error; KNN was worse).
+  numeric_imputer: "none"                   # none | iterative | median | mean
+  categorical_imputer: "most_frequent"      # every model (EDA 9.3)
   encoder: "onehot"                         # onehot | ordinal
   scaler: "none"                            # none | standard | minmax | robust
 
