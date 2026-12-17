@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Everything &amp; Then Some: customer forecast</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="tone-company">
+
+<header class="topbar">
+  <a class="brand" href="#overview">Everything &amp; Then Some</a>
+  <nav aria-label="Main">
+    <a href="#overview" data-nav="overview">Overview</a>
+    <a href="#customers" data-nav="customers">Customers</a>
+    <a href="#new" data-nav="new">New purchase</a>
+    <a href="#drivers" data-nav="drivers">Why customers return</a>
+    <span id="nav-line" class="nav-line"></span>
+  </nav>
+  <form id="search-form" role="search">
+    <label class="visually-hidden" for="search">Find a customer</label>
+    <input id="search" class="search" list="customer-options" placeholder="Find a customer" autocomplete="off">
+    <datalist id="customer-options"></datalist>
+  </form>
+  <button type="button" id="theme" class="theme" role="switch" aria-checked="false" aria-label="Dark mode">
+    <span class="theme-knob"></span>
+  </button>
+</header>
+
+<p class="mock-note">Mock-up with invented customers and forecasts. The models are not connected yet.</p>
+
+<main>
+
+  <!-- 1. Overview: every customer at once -->
+  <section id="page-overview" class="page">
+    <div class="hero">
+      <h1 id="statement" class="statement">
+        <span id="n-return"></span> of <span id="n-total"></span> customers should buy again, spending <span id="n-spend"></span> in the next 90 days
+      </h1>
+      <h1 id="statement-empty" class="statement" hidden>No customers match these filters</h1>
+      <p id="rhythm-text" class="rhythm-text"></p>
+      <div id="rhythm" class="rhythm" aria-hidden="true"></div>
+    </div>
+
+    <div class="content">
+
+    <form id="filters" class="toolbar">
+      <label><span class="visually-hidden">Zone</span><select id="filter-zone"><option value="">All zones</option></select></label>
+      <label><span class="visually-hidden">Salesperson</span><select id="filter-sales"><option value="">All salespeople</option></select></label>
+      <button type="reset" id="clear-filters" class="text-btn" hidden>Clear</button>
+      <span class="push"></span>
+      <button type="button" class="text-btn" data-todo="Export list">Export list</button>
+      <button type="button" class="text-btn" data-todo="Update predictions">Update predictions</button>
+    </form>
+
+    <div class="sheet"><div id="map" class="map waiting" data-see></div></div>
+
+    <div class="two-lists">
+      <div class="sheet" data-see>
+        <h2><span class="dot dot-return"></span>Retain</h2>
+        <div id="list-retain"></div>
+      </div>
+      <div class="sheet" data-see>
+        <h2><span class="dot dot-risk"></span>Win back</h2>
+        <div id="list-winback"></div>
+      </div>
+    </div>
+    </div>
+  </section>
+
+  <!-- 2a. Customers: the full list -->
+  <section id="page-customers" class="page">
+    <div class="hero">
+      <h1>Customers</h1>
+      <div class="tabs" role="group" aria-label="Show">
+        <button type="button" data-show="all" aria-pressed="true">All</button>
+        <button type="button" data-show="return" aria-pressed="false">Expected to return</button>
+        <button type="button" data-show="risk" aria-pressed="false">At risk</button>
+      </div>
+    </div>
+    <div class="content"><div id="customer-table" class="sheet"></div></div>
+  </section>
+
+  <!-- 2b. One customer: filled in by renderCustomer() -->
+  <section id="page-customer" class="page"></section>
+
+  <!-- 3. New purchase -->
+  <section id="page-new" class="page">
+    <div class="hero">
+      <h1>New purchase</h1>
+      <div class="tabs" role="group" aria-label="Type of entry">
+        <button type="button" data-mode="existing" aria-pressed="true">Existing customer</button>
+        <button type="button" data-mode="new" aria-pressed="false">New customer</button>
+        <button type="button" data-mode="file" aria-pressed="false">Several purchases</button>
+      </div>
+    </div>
+
+    <div class="content">
+    <div class="new-layout">
+      <form id="purchase-form" class="sheet" novalidate>
+
+        <div class="field" data-for="existing">
+          <label for="f-customer">Customer</label>
+          <select id="f-customer"><option value="">Choose a customer</option></select>
+          <p id="f-history" class="hint">Their purchase history is filled in for you.</p>
+        </div>
+
+        <div class="field" data-for="new" hidden>
+          <label for="f-name">Customer name</label>
+          <input id="f-name" maxlength="60" autocomplete="off">
+        </div>
+
+        <div data-for="existing new">
+          <div class="field">
+            <label for="f-gross">Total before discounts (€)</label>
+            <div class="slider-row">
+              <div class="slider" id="slider">
+                <output id="slider-value" class="slider-value" aria-hidden="true">€480</output>
+                <input id="f-slider" type="range" min="0" max="3000" step="10" value="480" aria-label="Total before discounts, slider">
+              </div>
+              <input id="f-gross" type="number" min="0" step="0.01" value="480">
+            </div>
+            <p id="limit-hint" class="hint" hidden>For more than €3,000, type the amount in the box.</p>
+          </div>
+          <div class="grid">
+            <div class="field"><label for="f-date">Purchase date</label><input id="f-date" type="date"></div>
+            <div class="field"><label for="f-items">Number of items</label><input id="f-items" type="number" min="1" step="1"></div>
+          </div>
+          <details>
+            <summary>More details (optional)</summary>
+            <div class="grid">
+              <div class="field"><label for="f-discount">Item discounts (€)</label><input id="f-discount" type="number" min="0" step="0.01"></div>
+              <div class="field"><label for="f-shipping">Shipping (€)</label><input id="f-shipping" type="number" min="0" step="0.01"></div>
+              <div class="field"><label for="f-tax">Tax (€)</label><input id="f-tax" type="number" min="0" step="0.01"></div>
+              <div class="field"><label for="f-cost">Cost to us (€)</label><input id="f-cost" type="number" min="0" step="0.01"></div>
+              <div class="field"><label for="f-payment">Payment type</label><select id="f-payment"><option>Not known</option><option>Payment 7</option><option>Payment 9</option><option>Payment 12</option></select></div>
+              <div class="field"><label for="f-delivery">Delivery method</label><select id="f-delivery"><option>Not known</option><option>Delivery 61</option><option>Delivery 72</option><option>Delivery 73</option></select></div>
+              <div class="field"><label for="f-sales">Salesperson</label><select id="f-sales"><option>Not known</option><option>Salesperson 1</option><option>Salesperson 4</option><option>Salesperson 9</option></select></div>
+            </div>
+          </details>
+        </div>
+
+        <div class="field" data-for="file" hidden>
+          <label for="f-file">Purchases file (CSV)</label>
+          <input id="f-file" type="file" accept=".csv">
+          <p class="hint">One purchase per row, with the same columns as the company's sales file.</p>
+        </div>
+
+        <p id="form-error" class="error" role="alert" hidden></p>
+        <div class="predict-row">
+          <span class="magnet" id="magnet"><button type="submit" id="predict" class="btn-main">Predict</button></span>
+          <span id="saved-text" class="saved-text" role="status"></span>
+        </div>
+      </form>
+
+      <div id="new-result" aria-live="polite"></div>
+    </div>
+
+    <div class="sheet">
+      <div class="section-head">
+        <h2>Saved forecasts</h2>
+        <button type="button" id="clear-history" class="hold" data-hold="all" hidden><span>Hold to delete all</span></button>
+      </div>
+      <p id="history-hint" class="hint"></p>
+      <ul id="history" class="history"></ul>
+    </div>
+    </div>
+  </section>
+
+  <!-- 4. General explanation -->
+  <section id="page-drivers" class="page">
+    <div class="hero"><h1>Past buying habits matter more than the purchase they just made</h1></div>
+    <div class="content">
+    <div class="sheet" data-see>
+      <div id="driver-list"></div>
+      <p class="hint">Average change in the chance of returning, in points out of 100, from the current test version of the model. The same view for spend follows when that model is ready.</p>
+    </div>
+    <dl class="advice">
+      <div><dt>A regular customer goes quiet</dt><dd>Call them. The forecast can stay high for a while because it remembers how often they used to buy.</dd></div>
+      <div><dt>A customer has just made a first purchase</dt><dd>Treat a low chance with care. It means we know little about them, not that they are unhappy.</dd></div>
+      <div><dt>You are thinking of offering a discount</dt><dd>The forecast shows who is likely to return. It cannot say whether a discount would change their mind.</dd></div>
+    </dl>
+    </div>
+  </section>
+</main>
+
+<div id="toasts" class="toasts" role="status"></div>
+<div id="tooltip" class="tooltip" hidden></div>
+
+<script src="sample_data.js"></script>
+<script src="effects.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
