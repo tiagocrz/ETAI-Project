@@ -36,7 +36,7 @@ def _grid_sampler(space: dict, seed: int):
     return optuna.samplers.GridSampler(grid, seed=seed)
 
 
-# Optuna samplers (config: tuning.sampler). `space` is the model's search space, needed only by the grid.
+# Optuna samplers (config: tuning.sampler). `space` is the search space (model + selector), needed only by the grid.
 _SAMPLERS = {
     "tpe": lambda space, seed: optuna.samplers.TPESampler(seed=seed),          # Bayesian
     "random": lambda space, seed: optuna.samplers.RandomSampler(seed=seed),
@@ -55,16 +55,19 @@ def _suggest(trial, name: str, spec: dict):
     raise ValueError(f"Unknown search-space type for {name}: {spec['type']}. Options: int, float, categorical")
 
 
-def tune_pipeline(task: str, cfg: dict, X, y, groups, cv):
+def tune_pipeline(task: str, cfg: dict, X, y, groups, cv, memory=None):
     """
     Optuna study over `cfg["tuning"]["search_spaces"][<model type>]`: `tuning.n_trials` trials, each scored
     as the mean of `tuning.metric` over `cv` (grouped by `groups`), with the sampler of `tuning.sampler`
     seeded by `cfg["seed"]`. Only the search runs here; refitting is left to the caller, so nested CV and
     the final training refit on the rows they choose.
 
-    Returns (best_params, best_score): params as {"model__<name>": value}, ready for
+    The selector's search space (`selection.search_spaces[<selector type>]`, e.g. min_votes of the vote
+    selector) is searched together with the model's. `memory` is the pipeline cache folder (see build_pipeline).
+
+    Returns (best_params, best_score): params as {"model__<name>": value, "select__<name>": value}, ready for
     `pipeline.set_params(**best_params)`, and the mean CV score of the best trial (optimistic, because
-    the same folds chose it). With `tuning.enabled: false` or without a search space for the model,
+    the same folds chose it). With `tuning.enabled: false` or without any search space,
     returns ({}, None), so the config params are used as they are.
     """
     tuning_cfg = cfg["tuning"]
@@ -72,23 +75,27 @@ def tune_pipeline(task: str, cfg: dict, X, y, groups, cv):
         return {}, None
     model_type = cfg["models"][task]["type"]
     space = tuning_cfg["search_spaces"].get(model_type)
+    selection_cfg = cfg["selection"]
+    selector_space = (selection_cfg.get("search_spaces") or {}).get(selection_cfg["type"]) or {}
+    space = {f"model__{name}": spec for name, spec in (space or {}).items()}
+    space.update({f"select__{name}": spec for name, spec in selector_space.items()})
     if not space:
-        print(f"No search space for {model_type}: using the config params as they are.")
+        print(f"No search space for {model_type} or the selector: using the config params as they are.")
         return {}, None
     sampler_name = tuning_cfg["sampler"]
     if sampler_name not in _SAMPLERS:
         raise ValueError(f"Unknown tuning.sampler: {sampler_name}. Options: {list(_SAMPLERS)}")
 
     def objective(trial):
-        params = {f"model__{name}": _suggest(trial, name, spec) for name, spec in space.items()}
-        candidate = build_pipeline(task, cfg).set_params(**params)
+        params = {name: _suggest(trial, name, spec) for name, spec in space.items()}
+        candidate = build_pipeline(task, cfg, memory).set_params(**params)
         scores = cross_val_score(candidate, X, y, groups=groups, cv=cv, scoring=tuning_cfg["metric"], n_jobs=-1)
         trial.set_user_attr("std", float(scores.std(ddof=1)))
         return scores.mean()
 
     study = optuna.create_study(direction="maximize", sampler=_SAMPLERS[sampler_name](space, cfg["seed"]))
     study.optimize(objective, n_trials=tuning_cfg["n_trials"])
-    best_params = {f"model__{name}": value for name, value in study.best_params.items()}
+    best_params = dict(study.best_params)
     return best_params, float(study.best_value)
 
 

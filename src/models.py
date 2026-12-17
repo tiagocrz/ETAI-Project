@@ -36,15 +36,16 @@ def build_model(task: str, cfg: dict):
     return model
 
 
-def build_pipeline(task: str, cfg: dict) -> Pipeline:
+def build_pipeline(task: str, cfg: dict, memory=None) -> Pipeline:
     """
     Everything learned lives in this one Pipeline, so each CV fold re-fits all of it and the
-    saved model is the whole recipe.
+    saved model is the whole recipe. `memory` (a folder, or None) caches the fitted steps before the
+    model, so tuning trials that share them do not refit them.
     """
     return Pipeline([
         ("features", build_feature_step(cfg)),
         ("structural", build_structural_step(cfg)),
         ("prep", build_preprocessor(cfg)),
-        ("select", build_selector(cfg)),
+        ("select", build_selector(cfg, task)),
         ("model", build_model(task, cfg)),
-    ])
+    ], memory=memory)

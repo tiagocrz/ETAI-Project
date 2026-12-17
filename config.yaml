@@ -127,7 +127,12 @@ preprocessing:
   scaler: "none"                            # none | standard | minmax | robust
 
 selection:
-  type: "passthrough"
+  type: "vote"                              # passthrough (no selection) | vote | rfe
+  params: {min_votes: 2}                    # vote: columns chosen by >= min_votes of the 3 models (random forest, mutual information, L1)
+  # Tuned together with the model; keyed by selector type, like tuning.search_spaces is keyed by model type
+  search_spaces:
+    vote:
+      min_votes: {type: int, low: 1, high: 3}
 
 # No locked holdout: nested CV gives the honest estimate, so every labelled row is used.
 cv:
