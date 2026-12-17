@@ -15,7 +15,7 @@ data:
     classification: "repeat_purchase_90d"
     regression: "spend_next_90d"            # never a feature
   # Columns joined from clientes.csv; empty = no join. None: the table holds identifiers, an empty column, and
-  # four candidates that repeat what we have or don't improve grouped CV (EDA 10).
+  # four candidates that repeat what we have or give no gain outside the noise in time-ordered CV (EDA 10).
   clientes_columns: []
 
 cleaning:
@@ -123,10 +123,17 @@ preprocessing:
   # first purchase. keep_nan: left as NaN, for models that handle NaN (needs numeric_imputer: none).
   # constant_with_flags: filled with structural_fill_value, plus the flags is_first_purchase and no_prior_gap.
   structural_gaps: "constant_with_flags"    # keep_nan | constant_with_flags (keep_nan only for NaN-native models)
-  structural_gap_min_prior:                 # column: fewest prior purchases for the value to exist
-    days_since_previous_purchase: 1
-    prior_mean_gap_days: 2
+  # Column: fewest prior purchases for the value to exist. Only columns that reach the model are filled (in
+  # features.numeric or features.engineered); one used only through its bin keeps NaN, its bin's missing group.
+  structural_gap_min_prior:
+    days_since_previous_purchase: 1         # now only through its bin (features.binning)
+    prior_mean_gap_days: 2                  # now only through its bin (features.binning)
     prior_std_gap_days: 2                   # with exactly 2 it is 0, filled in cleaning
+    # engineered features built from those history values
+    recency_ratio: 2                        # needs prior_mean_gap_days
+    gap_regularity: 2                       # needs prior_mean_gap_days
+    spend_per_tenure_day: 1                 # tenure is 0 on a first purchase
+    order_vs_usual: 1                       # no usual order before the first purchase
   structural_fill_value: -1
   # Skewed columns (EDA 7.4): for models that use coefficients or distances. Trees only use the order of the
   # values, so they keep "none". Yeo-Johnson picks one lambda per column, fitted on each fold's training rows.

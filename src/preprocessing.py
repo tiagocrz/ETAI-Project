@@ -89,9 +89,11 @@ _BIN_ENCODINGS = {
 def build_structural_step(cfg: dict):
     """
     The Pipeline step that handles structural gaps, as named in `preprocessing.structural_gaps`. Only the
-    gap columns that are features get filled: one left out of `features.numeric` never reaches the model.
+    gap columns that reach the model get filled: raw columns in `features.numeric` and engineered features in
+    `features.engineered` (e.g. recency_ratio, empty without a usual gap). A column used only through its bin
+    keeps its gap, which its bin puts in the missing group.
     """
-    numeric = cfg["features"]["numeric"]
+    numeric = cfg["features"]["numeric"] + engineered_names(cfg)
     prep_cfg = dict(cfg["preprocessing"])
     prep_cfg["structural_gap_min_prior"] = {col: needed for col, needed in prep_cfg["structural_gap_min_prior"].items()
                                             if col in numeric}
@@ -102,6 +104,9 @@ def build_structural_step(cfg: dict):
         raise ValueError("structural_gaps 'keep_nan' needs numeric_imputer 'none': an imputer would fill the "
                          "structural gaps too (e.g. a first purchase would get the median days since the "
                          "previous one). Use 'constant_with_flags' for models that need an imputer.")
+    if prep_cfg["structural_gaps"] == "keep_nan" and cfg["selection"]["type"] == "rfe":
+        raise ValueError("structural_gaps 'keep_nan' leaves NaN, which the rfe selector's linear model can't take. "
+                         "Use selection.type 'vote' or 'passthrough', or 'constant_with_flags'.")
     return _STRUCTURAL_GAPS[prep_cfg["structural_gaps"]](prep_cfg)
 
 

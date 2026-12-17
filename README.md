@@ -30,6 +30,37 @@ python main.py predict                        # writes results/submission_classi
 Add `--config configs/dev.yaml` to either command for a fast smoke run (writes to `models/dev`, `results/dev`).
 Settings live in `config.yaml`; files in `configs/` only override the keys that differ.
 
+## How we got here
+The main decisions, in the order they were made, and where the evidence for each one is.
+
+1. **Exploration and cleaning** (`notebooks/01_eda.ipynb`, reasons in `docs/eda_decisions.md`). Impossible values
+   (the `1e9` code, the `-4` code, values above their upper bound) become NaN; the two gap columns are recovered
+   exactly where the row allows it; columns that only repeat others and `document_series` are dropped; the remaining
+   gaps are random (MCAR) and are imputed inside the Pipeline; no `clientes.csv` column is joined. Details in
+   "Cleaning and preprocessing" below.
+2. **Validation** (`notebooks/02_splitting-and-evaluation.ipynb`, `src/splitting.py`). We started with
+   customer-grouped CV (`StratifiedGroupKFold`), since customers repeat across rows. But `test.csv` holds purchases made
+   after all of `train.csv` (EDA 2.2), and a grouped split mixes the years, so it trains on purchases that come after
+   the ones it validates. Every loop (nested CV, tuning, threshold) therefore uses time-ordered yearly folds: each of
+   the last 5 years is validated on a model trained on the years before it.
+   - **90-day gap:** the target looks 90 days ahead, so a training purchase less than 90 days before a validation year
+     has a label that depends on purchases inside that year. Those rows are left out of that fold's training part.
+   - **Sliding 6-year window:** each fold, and the final model, trains only on the 6 most recent years. In notebook 02
+     (sections 5-6) it gave the best mean F1 for both the random forest and gradient boosting, by a small margin over
+     using every year. Older years also behave differently: the return rate per prior-purchase count falls 10-20
+     points in later years (`docs/binning_decisions.md`).
+3. **Feature engineering** (`notebooks/03_feature_engineering.ipynb`, `src/features.py`). Ratios, trends and calendar
+   features computed from each row's own columns, and bins (`docs/binning_decisions.md`). Five raw columns
+   (`days_since_previous_purchase`, `prior_mean_gap_days`, `purchase_count_90d/180d/365d`) reach the model only
+   through their bins. The calendar features use the season, which repeats every year, not absolute time like the
+   dropped `document_series`.
+4. **Feature selection** (`notebooks/04_feature_selection.ipynb`, `src/selection.py`). A vote of three methods (random
+   forest importance, mutual information, L1), refitted inside every fold; how many votes a column needs is tuned with
+   the model. `random_noise` stays in as a check: a selector that keeps it is suspect.
+5. **Tuning and decision threshold** (`src/tuning.py`). Optuna searches the model and selector settings inside nested
+   CV, so the reported scores are not the ones the search chose; the decision threshold is the F1-best cut on the
+   inner folds.
+
 ## Cleaning and preprocessing
 The data is prepared in two stages, and which stage a step belongs to matters:
 
@@ -65,7 +96,7 @@ loses a row.
 | `scaler` | `none` | `standard` |
 | `categorical_imputer` | `most_frequent` | `most_frequent` |
 
-`config.yaml` uses `constant_with_flags` and the `iterative` imputer, which work for every model. Tree models can also use `keep_nan` with `numeric_imputer: none`. Linear models also need these two keys, in an override in `configs/`:
+`config.yaml` uses `constant_with_flags` and the `iterative` imputer, which work for every model. Tree models that handle NaN can also use `keep_nan` with `numeric_imputer: none` (see below). Linear models also need these two keys, in an override in `configs/`:
 
 ```yaml
 preprocessing:
@@ -74,9 +105,15 @@ preprocessing:
 ```
 
 - `keep_nan` needs `numeric_imputer: none`, and the pipeline raises an error otherwise: an imputer would also fill
-  the gaps of first purchases, giving them a history they don't have.
-- `constant_with_flags`: gaps that can't exist yet (days since the previous purchase on a first purchase, the gap
-  columns with fewer than 2 prior purchases) get `-1`, plus the flags `is_first_purchase` and `no_prior_gap` (EDA 6.1).
+  the gaps of first purchases, giving them a history they don't have. It works with `selection.type: vote` (its
+  mutual-information and L1 voters vote on a median-filled copy; the model still gets the NaN) or `passthrough`,
+  not with `rfe`, whose linear model can't take NaN (the pipeline raises an error).
+- `constant_with_flags`: values that can't exist yet get `-1`, plus the flags `is_first_purchase` and `no_prior_gap`
+  (EDA 6.1). The columns are listed in `structural_gap_min_prior` with the fewest prior purchases they need:
+  `prior_std_gap_days` and the engineered ratios that need history (`recency_ratio` needs 2 prior purchases,
+  `spend_per_tenure_day` and `order_vs_usual` need 1). Only columns that reach the model are filled: one used only
+  through its bin (`days_since_previous_purchase`, `prior_mean_gap_days`) keeps its NaN, which becomes the bin's
+  missing group.
 - `yeo_johnson`: transforms the 16 skewed columns listed in `transform_columns`, chosen in EDA 7.4 (skewness above 1,
   and the transform brings it within -1 to 1). Each column gets its own strength (lambda), fitted on each fold. It
   runs before the imputer, so the gaps are filled on the transformed scale. If a column leaves `features.numeric`,
@@ -92,7 +129,7 @@ preprocessing:
 - `document_series`: it records when a purchase was made (Series 2 since 2022) and has the same return rate in
   every series (EDA 7.3).
 - `clientes.csv`: no column is joined (`data.clientes_columns: []`). The table holds identifiers and an empty
-  column, and no candidate improves grouped CV (EDA 10).
+  column, and no candidate gives a gain outside the noise in time-ordered CV (EDA 10).
 
 ## Choosing features
 Raw columns are switched on or off in the `features.numeric` and `features.categorical` lists of `config.yaml`.

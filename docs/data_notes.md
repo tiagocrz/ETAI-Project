@@ -41,7 +41,7 @@ Generated 2026-11-10 with a scratch pandas script (pandas 3.0.3).
 | `purchase_date` range | 2015-07-11 → 2025-02-15 | 2025-05-24 → 2026-10-06 |
 | `purchase_date` missing | 65 (1.0%) | 0 |
 
-- **The test set is strictly later than train**, with a gap of about 3 months between them. A time-ordered validation split is worth comparing against `StratifiedGroupKFold`.
+- **The test set is strictly later than train**, with a gap of about 3 months between them. A time-ordered validation split is worth comparing against `StratifiedGroupKFold`. **Answered: the folds are time-ordered** (README, "How we got here").
 - 184 of the 206 test customers (932 of 986 rows) also appear in train. 22 test customers (54 rows) are new.
 - Train rows per year range from 335 (2015) to 782 (2021). 2025 has only 78 rows. 186 train rows fall within 90 days of the last train date.
 
@@ -166,4 +166,4 @@ Values are anonymised strings with a code prefix, e.g. `Country CT11: ...` and `
    **The encoder ignores levels it never saw** (`handle_unknown="ignore"`), so those rows count as an unknown level of that column.
 6. Which `clientes` columns are usable? Likely `country_or_region`, `commercial_region` and `customer_since_year`. The near-unique ones are not, and `customer_type` is empty.
    **None is joined** (EDA 10): the candidates repeat what we have or show no difference per customer, and none
-   improves grouped CV.
+   gives a gain outside the noise in time-ordered CV.

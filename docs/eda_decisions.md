@@ -9,14 +9,19 @@ Every column gets one role before anything else. A column that is not listed und
 never reaches the model, and no error tells you, so the data card makes sure nothing is left out by accident.
 
 - `ID` is the row key, unique in both files. The Kaggle file is matched on it.
-- `customer_id` repeats across rows, so CV is grouped on it. It is also the join key to `clientes.csv`. It is not a
-  feature.
-- `purchase_date` is not a feature as raw text. Test is strictly later than train (`docs/data_notes.md`,
-  "Customers and time").
+- `customer_id` repeats across rows (a customer has several purchases). It is the join key to `clientes.csv`. It is
+  not a feature.
+- `purchase_date` is not a feature as raw text, only through the calendar features computed from it. Test is
+  strictly later than train (`docs/data_notes.md`, "Customers and time"), so the models are validated the same way:
+  on later years, trained on earlier ones (README, "How we got here"). A customer-grouped split was tried first, but
+  it mixes the years, so it trains on purchases that come after the ones it validates.
+- `days_since_previous_purchase`, `prior_mean_gap_days` and `purchase_count_90d/180d/365d` reach the model only as
+  their bins (`<column>_bin`, `docs/binning_decisions.md`). The EDA studies them as raw columns with the other 21
+  numeric features, since the bins come later.
 - `random_noise` stays in as a sanity check for feature selection: anything ranked below it is suspicious.
 - Dropped: `Total Liquido` and `Total a Pagar` (exact combinations of other amounts, 4.2),
   `prior_mean_purchase_value` (total / count, 4.1) and `document_series` (a time marker with no signal, 7.3). They
-  stay in the data but are never features.
+  stay in the data but are never features (`Total a Pagar` still feeds the engineered `order_vs_usual`).
 
 ## 2. Targets
 
@@ -146,7 +151,8 @@ mean something else.
 | `days_since_previous_purchase` | 0 | NaN | 0 would mean "bought again the same day", a very active customer, the opposite of a first purchase (33% return vs 58%) |
 | `prior_mean_gap_days` | 0 or 1 | NaN | 0 would mean "buys extremely often" |
 
-Step 2, depends on the model (a config option, compared in CV):
+Step 2, one of two options (`preprocessing.structural_gaps`). `config.yaml` uses the second, which works for every
+model; which one suits the tree models better is a CV comparison for the modelling stage:
 
 - Models that handle NaN (XGBoost, LightGBM, HistGradientBoosting, and scikit-learn's random forest and decision trees
   since 1.4) keep the NaN. They learn a separate branch for missing, so "no history yet" stays visible.
@@ -159,7 +165,8 @@ Only rows below each column's minimum number of prior purchases are touched.
 
 ### 6.2 The gaps that are left
 
-After removing the structural gaps and the empty rows, eight columns still have gaps, 3.0-3.6% each.
+After removing the structural gaps and the empty rows, seven columns still have gaps, 3.0-3.6% each (the dropped
+`prior_mean_purchase_value` is not counted).
 `docs/data_notes.md` first described five of them as missing together, but each has about 195 gaps and any two share
 at most 7 rows. The data notes saw about 260 per column because 65 of those are the empty rows, which every column
 shares.
@@ -188,8 +195,8 @@ The mechanism test decides how to fill. Whether to also add a `<col>_was_missing
 gap behave differently, so the return rate is compared between missing and present, among rows where the value
 should exist.
 
-- The eight MCAR gaps: differences of a few points, p-values 0.12-1.0, except `warehouse` (0.636 vs 0.557,
-  p = 0.036). With eight tests, one p-value near 0.04 is what chance alone gives, and 6.3 found its gaps random. So no
+- The seven MCAR gaps: differences of a few points, p-values 0.12-0.96, except `warehouse` (0.636 vs 0.557,
+  p = 0.036). With seven tests, one p-value near 0.04 is what chance alone gives, and 6.3 found its gaps random. So no
   `_was_missing` flags, not even for `warehouse`.
 - First purchases: 33% return against 58%, the strongest signal in the section. It is already a feature
   (`prior_purchase_count == 0`), so the structural gaps need no extra flag, as long as their fill doesn't hide it. NaN
@@ -257,11 +264,13 @@ count matters because a level far from the average with few customers may descri
 - `document_series` is dropped (decided with the group). The return rate is 56% in all three series, so no signal,
   and it records when a purchase was made, not anything about it: Series 3 and 1 stop in 2021 and every purchase
   from 2022 on is Series 2, so future purchases will almost all be Series 2. Both reasons come from train only, so
-  looking at test played no part in the decision.
+  looking at test played no part in the decision. What is dropped is absolute time: a series (or a year) that future
+  purchases never have again. The month does come back every year, so feature engineering can still use the season
+  (`month`, `window_has_august`, `window_has_december`).
 - Some extreme levels are really a few customers: payment 9 (95%) is 502 purchases from 10 customers, transport 11
   (98%) and 33 (97%) come from 2 customers each, and transport 42 (80%) from one. These describe who the customer is,
-  not a habit. A model can memorise them, and only CV grouped by customer shows whether that generalises, which is why
-  we use `StratifiedGroupKFold`.
+  not a habit. A model can memorise them. Most test customers (184 of 206) are already in train, so that can carry
+  over to test; the time-ordered CV folds, which validate on later years like test, show whether it does.
 - Some differences are real: salesperson 4 is lower (39%) across 1,461 purchases and 199 customers.
 - `commercial_zone` is 97% zone 4, and zones 6 and 7 have one purchase each. Test has zones 1 and 5, never seen in
   train, covering 21% of test. The encoder ignores unseen levels (`handle_unknown="ignore"`).
@@ -293,13 +302,17 @@ Results:
   stays at 3.9. These three are left as they are.
 - `spend_30d` and `purchase_count_30d` pass but are still 67% zeros: only the values above 0 are reshaped.
 - `customer_tenure_days` (0.63) and `random_noise` (0.05) are already about symmetric.
+- `config.yaml` lists 16 of the 21 in `transform_columns`: the five binned-only columns (section 1) reach the model
+  as bins, which a transform doesn't change.
 
 The structural fill and the transform: `StructuralGapFiller` puts -1 in the structural gaps before the transform, so
 9-16% of rows sit at -1 in three columns when λ is fitted. That spike moves λ from 0.08 to 0.23 for
 `days_since_previous_purchase` and from 0.13 to 0.35 for `prior_mean_gap_days`, so their skewness ends at 0.4-1.1
 instead of about 0. That is still most of the way down from 6.6-9.2, and -1 still lands below every real value
 (about -1.3), so the flags still mark the filled rows. We keep the simple order. If CV shows the models that need
-the transform suffer, the transform can move before the structural step.
+the transform suffer, the transform can move before the structural step. Since feature engineering, the two day
+columns reach the model only as bins, so this now matters for `prior_std_gap_days` (still a feature), and for the day
+columns only if they are switched back on.
 
 ## 8. Multicollinearity (VIF)
 
@@ -315,9 +328,12 @@ high, and a huge value means an exact linear combination.
 
 ### 8.1 Before the drops
 
-With `Total Liquido` and `Total a Pagar` back in, five amounts reach VIF 5,000-700,000 (not infinite only because
-amounts are rounded to cents). `prior_mean_purchase_value` gets 1.0 although it is total / count, because VIF only
-sees linear combinations. Ratios have to be checked directly.
+With `Total Liquido` and `Total a Pagar` back in, the five amounts get an infinite VIF: each is fitted exactly (R² = 1)
+by the others, so they are an exact linear combination. `prior_mean_purchase_value` gets only 1.3 although it is
+total / count, because VIF only sees linear combinations. Ratios have to be checked directly.
+
+(The placeholders and negatives of all raw columns, the dropped ones included, are blanked first, as in 4.2. Left in,
+the 1e9 codes of `prior_mean_purchase_value` add enough rounding error to turn the infinite VIFs into 5,000-700,000.)
 
 ### 8.2 VIF of the features we keep
 
@@ -356,10 +372,12 @@ one column per split and aren't hurt.
 
 - `prior_mean_gap_days` is kept (decided with the group). Dropping it would follow the rule used for
   `prior_mean_purchase_value`, but trees can't divide one column by another, so the ready-made ratio may help them.
-  For linear models, keep regularisation on. The formula also has a use of its own: it recovers most gaps in the two
-  gap columns exactly (9.1).
-- Windows as slices is a `FeatureEngineer` config option for linear models, compared in CV. Trees keep the raw
-  windows.
+  For linear models, keep regularisation on. Feature engineering later passes it to the model as its bin
+  (`prior_mean_gap_days_bin`) and inside `recency_ratio`, instead of as the raw column. The formula also has a use of
+  its own: it recovers most gaps in the two gap columns exactly (9.1).
+- The nested windows: feature engineering passes the 90-, 180- and 365-day counts to the model only as bins, and the
+  spend windows stay nested, so linear models keep regularisation on. Slices (8.4) would lower VIF further; they are
+  not built, and trees don't need them.
 - If the log transform is used, keep regularisation on and don't read single coefficients as effects.
 - Feature importance: correlated columns share importance. SHAP or permutation importance can split the credit
   between `purchase_count_180d` and `purchase_count_365d`, or give it all to one, so each looks weaker than the window
@@ -369,8 +387,9 @@ one column per split and aren't hurt.
 
 ## 9. Imputation
 
-Data: train after `clean()`, without empty rows. Trees (`structural_gaps: keep_nan`, `numeric_imputer: none`) keep
-every numeric gap as NaN. The numeric fills are for the other models.
+Data: train after `clean()`, without empty rows. With `structural_gaps: keep_nan` (trees that handle NaN,
+`numeric_imputer: none`) every numeric gap stays NaN. The numeric fills are for `constant_with_flags`, which works for
+every model and is what `config.yaml` uses.
 
 ### 9.1 Every gap has one treatment
 
@@ -400,7 +419,9 @@ linear regression, repeated until the guesses settle).
 - Grouped by customer: a customer's purchases share most of their history, so an imputer that sees the same
   customer's other rows looks much better than it will on new customers. With `GroupKFold` on `customer_id` (5 folds),
   each imputer is fitted on 4/5 of the customers, and on the other 1/5 one column at a time is hidden in every row
-  where it should exist. Error: mean absolute error averaged over folds.
+  where it should exist. Error: mean absolute error averaged over folds. This is stricter than the models'
+  time-ordered CV: in the Pipeline the imputer is fitted on earlier years, where most of the same customers appear,
+  so its real error is probably lower.
 - Set in advance: a model-based imputer must beat the median clearly, not by a few percent, otherwise we keep the
   median because it's simpler to explain.
 
@@ -428,11 +449,20 @@ information. The most frequent level is right 73% of the time for `payment_type`
 (3%) with no signal in the gaps. Most frequent is used for every model, since the categorical imputer runs in every
 Pipeline.
 
-### 9.4 Settings in `config.yaml`
+### 9.4 Options in `config.yaml`
 
-- Trees: `structural_gaps: keep_nan`, `numeric_imputer: none`.
-- Other models: `structural_gaps: constant_with_flags`, `numeric_imputer: iterative`.
+- Trees that handle NaN: `structural_gaps: keep_nan`, `numeric_imputer: none`.
+- Every model: `structural_gaps: constant_with_flags`, `numeric_imputer: iterative`. This is what `config.yaml` uses;
+  which of the two suits the tree models better is a CV comparison for the modelling stage.
 - All models: `categorical_imputer: most_frequent`, `cleaning.recover_gap_identity: true`.
+- `keep_nan` also works with the vote selector: its mutual-information and L1 voters vote on a median-filled copy,
+  and the model still gets the NaN.
+
+Since feature engineering, `days_since_previous_purchase` and `prior_mean_gap_days` reach the model only as bins, where
+every gap left, structural or not, is the bin's missing group (-1). The fills above apply to them if they are switched
+back on in `features.numeric`. The engineered ratios that need history (`recency_ratio`, `spend_per_tenure_day`,
+`order_vs_usual`) get the structural treatment of 6.1: NaN under `keep_nan`, or -1 plus the flags
+(`preprocessing.structural_gap_min_prior`), so the imputer never invents a history for them.
 
 ## 10. Customer table (`clientes.csv`)
 
@@ -442,8 +472,8 @@ purchases of the same customer.
 ### 10.1 What the table holds
 
 - `address`, `company_name`, `postal_code`, `street`, `city`, `postal_area` and `municipality` have 183 to 1,141
-  levels, so each level is one customer or a few. A model could only memorise customers with them, which grouped CV
-  would expose and new customers wouldn't benefit from.
+  levels, so each level is one customer or a few. A model could only memorise customers with them, which helps only
+  the customers it has already seen, never new ones (10.3).
 - `customer_type` is empty.
 - Candidates left: `country_or_region` (11 levels), `commercial_region` (37), `island` (10, about half empty) and
   `customer_since_year` (12 years).
@@ -464,25 +494,49 @@ who come back often also have many purchases.
 - `customer_since_year` is never later than the purchase, so it is known at purchase time. In 69% of rows it is just
   the year of the first purchase, which tenure already gives in days. It varies per customer (0.14-0.35), but it is a
   calendar year: it correlates with the purchase year (0.39), and new customers get years the model has never seen,
-  the same problem as `document_series`.
+  the same problem as `document_series`: absolute time (7.3).
 
-### 10.3 Grouped CV
+### 10.3 Time-ordered CV
 
-The training pipeline's own grouped 5-fold CV, same rows and folds as `main.py train` without the locked holdout,
-with each candidate added in turn and the three non-redundant ones together. Two models: the random forest and a
-logistic regression with the non-tree settings (7.4 and 9). Every change is within 0.006 ROC AUC, against fold-to-fold
-variation of about 0.025, and the models don't agree: `customer_since_year` adds 0.002 for the forest and takes 0.002
-away from the logistic regression. All three together cost the logistic regression 0.006.
+The outer folds of `main.py train` (each of the last 5 years validated on a model trained on the years before it),
+with each candidate added in turn and the three non-redundant ones together. No tuning: each model keeps its config
+params, so only the joined columns change. Two models: the random forest of `config.yaml` and a logistic regression
+with the non-tree settings (7.4 and 9, one-hot bins).
+
+- The forest gains a little with every candidate (+0.003 to +0.005 ROC AUC; `commercial_region` is better in 4 of 5
+  years), against a spread of about 0.035 between validation years.
+- The logistic regression loses a little with every one (`commercial_region` -0.003, better in 1 of 5 years), so the
+  models don't agree on the direction.
+- The forest's gain fits it recognising customers rather than learning about regions: per customer the rates are flat
+  (10.2), and the time folds validate on later purchases of the same customers. That carries over to test only for
+  the customers already in train (184 of 206), never to new ones.
+
+Earlier check: before the CV became time-ordered, the same test ran on customer-grouped 5-fold CV
+(`StratifiedGroupKFold`). Every change was within 0.006 ROC AUC (baseline 0.774 for the forest, 0.775 for the logistic
+regression), against fold-to-fold noise of about 0.025, and the models disagreed then too (`customer_since_year` +0.002
+for the forest, -0.002 for the logistic regression; all three together -0.006 for the logistic regression). Both CV
+designs lead to the same decision. The table is kept in the notebook.
 
 ### 10.4 Decision
 
-No column is joined (`data.clientes_columns: []`). Not joining keeps the pipeline simpler, and the client needs no
-extra lookup. `join_clientes` in `src/data.py` stays, so a column can still be tried by adding it to
-`clientes_columns`. One idea worth passing on: years since the customer registered, at the time of the purchase
-(purchase year - `customer_since_year`), differs from tenure in about a third of rows. That would be feature
-engineering in `FeatureEngineer`, not a join.
+No column is joined (`data.clientes_columns: []`): no gain outside the noise, and no agreement between the models.
+Not joining keeps the pipeline simpler, and the client needs no extra lookup. `join_clientes` in `src/data.py` stays,
+so a column can still be tried by adding it to `clientes_columns`. One idea worth passing on: years since the
+customer registered, at the time of the purchase (purchase year - `customer_since_year`), differs from tenure in about
+a third of rows. That would be feature engineering in `FeatureEngineer`, not a join.
 
 ## Summary and decisions
 
 The verdict table at the end of the notebook lists every issue and its action. The sections above give the reasons
 for each row.
+
+### Left for the next stages
+
+What the EDA deliberately doesn't decide:
+
+- Regression target: the 229 returning customers with no `spend_next_90d` (2), and a transform for its long tail.
+- Structural gaps for tree models: `keep_nan` or `constant_with_flags` (6.1, 9.4), compared in CV.
+- Bins or raw columns: whether a bin replaces its raw column (`docs/binning_decisions.md`), compared in CV.
+- Feature selection: `random_noise` stays as a sanity check, so a selector that keeps it is suspect
+  (`notebooks/04_feature_selection.ipynb`).
+- A feature idea: years since the customer registered (10.4).
