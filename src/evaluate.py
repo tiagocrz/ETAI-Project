@@ -50,7 +50,7 @@ def cross_validate_pipeline(pipeline, X, y, groups, cv, scorers: dict) -> dict:
     return summarize_folds(cross_validate_folds(pipeline, X, y, groups, cv, scorers), scorers)
 
 
-def nested_cross_validate(task: str, cfg: dict, X, y, groups, outer_cv, inner_cv, scorers: dict, dates, memory=None):  ## FEATURE SELECTION
+def nested_cross_validate(task: str, cfg: dict, X, y, groups, outer_cv, inner_cv, scorers: dict, dates, memory=None):
     """
     Honest estimate of the whole "tune + fit" procedure. For every outer fold: tune on the outer-training
     rows (`tune_pipeline` with `inner_cv`), refit the best pipeline on them (for classification together
@@ -72,8 +72,8 @@ def nested_cross_validate(task: str, cfg: dict, X, y, groups, outer_cv, inner_cv
         X_train, y_train, g_train = X.iloc[train_idx], y.iloc[train_idx], groups.iloc[train_idx]
         X_val, y_val = X.iloc[val_idx], y.iloc[val_idx]
 
-        best_params, inner_best = tune_pipeline(task, cfg, X_train, y_train, g_train, inner_cv, memory)  ## FEATURE SELECTION
-        pipeline = build_pipeline(task, cfg, memory).set_params(**best_params)  ## FEATURE SELECTION
+        best_params, inner_best = tune_pipeline(task, cfg, X_train, y_train, g_train, inner_cv, memory)
+        pipeline = build_pipeline(task, cfg, memory).set_params(**best_params)
         threshold = None
         if task == "classification":  # the threshold is tuned on the outer-training rows only, like the params
             pipeline, threshold = fit_with_threshold(pipeline, cfg, X_train, y_train, g_train, inner_cv)

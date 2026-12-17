@@ -87,15 +87,12 @@ preprocessing:
   scaler: "none"                            # none | standard | minmax | robust
 
 selection:
-  type: "passthrough"
-  ## FEATURE SELECTION - INICIO (passthrough = sem selecao; para ligar: type: "vote")
-  # Options (src/selection.py): passthrough | vote | kbest_f | kbest_mi | rfe | from_model
-  params: {min_votes: 2}                    # vote: columns chosen by >= min_votes of the 3 models (random forest, boosting, L1)
+  type: "vote"                              # passthrough (no selection) | vote | rfe
+  params: {min_votes: 2}                    # vote: columns chosen by >= min_votes of the 3 models (random forest, mutual information, L1)
   # Tuned together with the model; keyed by selector type, like tuning.search_spaces is keyed by model type
   search_spaces:
     vote:
       min_votes: {type: int, low: 1, high: 3}
-  ## FEATURE SELECTION - FIM
 
 # No locked holdout: nested CV gives the honest estimate, so every labelled row is used.
 cv:
@@ -121,7 +118,7 @@ cv:
 
 models:
   classification:
-    type: "gradient_boosting"                   # random_forest | gradient_boosting | hist_gradient_boosting | logistic_regression | dummy
+    type: "random_forest"                   # random_forest | gradient_boosting | hist_gradient_boosting | logistic_regression | dummy
     # Fixed params per model type: only the entry of `type` is used, and tuned params overwrite these.
     params:
       random_forest: {random_state: 42}
@@ -135,7 +132,7 @@ models:
 # Tuning (src/tuning.py): an Optuna study, sampler picked below. Search spaces are keyed by model type;
 # params go to the "model" step. Used by both cv strategies (inner loop and final search).
 tuning:
-  enabled: true
+  enabled: false
   n_trials: 40                              # Optuna trials per search
   metric: "roc_auc"                         # either roc_auc or balanced_accuracy
   sampler: "tpe"                            # tpe | random | grid (grid: small search spaces only)
