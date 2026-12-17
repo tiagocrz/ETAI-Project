@@ -4,6 +4,7 @@ from sklearn.ensemble import GradientBoostingClassifier, HistGradientBoostingCla
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 
+from src.features import build_feature_step
 from src.preprocessing import build_preprocessor, build_structural_step
 from src.selection import build_selector
 
@@ -41,7 +42,7 @@ def build_pipeline(task: str, cfg: dict) -> Pipeline:
     saved model is the whole recipe.
     """
     return Pipeline([
-        ("features", "passthrough"),  # TODO: FeatureEngineer (src/features.py)
+        ("features", build_feature_step(cfg)),
         ("structural", build_structural_step(cfg)),
         ("prep", build_preprocessor(cfg)),
         ("select", build_selector(cfg)),

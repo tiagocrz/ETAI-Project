@@ -59,7 +59,7 @@ main.py            CLI only: parses args, loads/merges config, calls src/. No lo
 config.yaml        Every changeable choice. Overrides go in configs/.
 src/data.py        load data, join clientes, split X / y / groups
 src/cleaning.py    stateless, row-preserving rules from the EDA; drop duplicates on TRAIN only
-src/features.py    FeatureEngineer (sklearn transformer)
+src/features.py    _FEATURES + FeatureEngineer: adds features.engineered and features.binning (<feature>_bin), keeps only configured columns
 src/preprocessing.py  build_preprocessor: impute / encode / scale
 src/selection.py   _SELECTORS + build_selector
 src/models.py      _MODELS["classification"|"regression"] + build_pipeline(task, cfg)

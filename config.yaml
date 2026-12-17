@@ -14,7 +14,7 @@ data:
   targets:
     classification: "repeat_purchase_90d"
     regression: "spend_next_90d"            # never a feature
-  clientes_columns: ["commercial_region", "customer_since_year"]                      # columns joined from clientes.csv; empty = no join (TODO: pick in EDA)
+  clientes_columns: ["commercial_region"]                      # columns joined from clientes.csv; empty = no join (TODO: pick in EDA)
 
 cleaning:
   # Counts are float in train only because of NaNs; cast to float everywhere so dtypes match.
@@ -33,7 +33,8 @@ cleaning:
     prior_std_purchase_value: [0, 1]        # zero or one value: no spread
     prior_std_gap_days: [2, 2]              # one gap: no spread (with 0-1 purchases there is no gap: stays NaN)
 
-# X holds exactly these columns (plus any joined clientes columns). IDs, dates and targets never get in.
+# X holds exactly these columns (plus any joined clientes columns). IDs, dates and targets never get in
+# (the purchase date only as an input to the calendar features, dropped before the model).
 # Left out as redundant (EDA 4.1-4.2): "Total Liquido" and "Total a Pagar" are exact linear combinations of the
 # other amounts, and "prior_mean_purchase_value" is prior_total_spend / prior_purchase_count.
 features:
@@ -49,27 +50,66 @@ features:
     - "N_ Detalhes"
     - "invoice_count_current_purchase"
     # history
-    - "days_since_previous_purchase"
+    #- "days_since_previous_purchase"
     - "customer_tenure_days"
     - "prior_purchase_count"
     - "prior_total_spend"
     - "prior_std_purchase_value"
     - "prior_min_purchase_value"
     - "prior_max_purchase_value"
-    - "prior_mean_gap_days"
+    #- "prior_mean_gap_days"
     - "prior_std_gap_days"
     # rolling
     - "purchase_count_30d"
     - "spend_30d"
-    - "purchase_count_90d"
+    #- "purchase_count_90d"
     - "spend_90d"
-    - "purchase_count_180d"
+    #- "purchase_count_180d"
     - "spend_180d"
-    - "purchase_count_365d"
+    #- "purchase_count_365d"
     - "spend_365d"
     # other
     - "random_noise"                        # kept as a sanity check: should end up useless
   categorical: ["payment_type", "salesperson", "commercial_zone", "transport_method", "warehouse", "document_series"]
+  # Engineered features, by name from _FEATURES in src/features.py (all numeric). The raw columns they read are
+  # loaded even when left out of `numeric` above, but only the features listed here reach the model.
+  # Comment a line out to leave that feature out.
+  engineered:
+    # rhythm
+    - "recency_ratio"
+    #- "gap_regularity"
+    # rates and trends
+    - "spend_per_tenure_day"
+    #- "spend_90d_momentum"
+    - "count_trend_90d"
+    # this purchase
+    - "order_vs_usual"
+    - "discount_share"
+    # calendar (read purchase_date)
+    - "month"
+    - "end_of_month"
+    - "window_has_august"
+    - "window_has_december"
+  # Binning (docs/binning_decisions.md): each feature listed adds a "<feature>_bin" column next to the original,
+  # one group per range, missing values in their own group. A feature can be a raw column (loaded even if left
+  # out of `numeric`) or an engineered one (computed even if left out of `engineered`). Comment a line out to
+  # leave that bin out.
+  binning:
+    # Business cuts, feature: [edges]. Each group runs from one edge (included) to the next; [15, 91, 366]
+    # gives < 15, 15-90, 91-365 and 366+.
+    fixed:
+      days_since_previous_purchase: [15, 91, 366]
+      prior_mean_gap_days: [15, 31, 91]
+      purchase_count_90d: [1, 2, 3, 5]
+      purchase_count_180d: [1, 2, 4, 8]
+      purchase_count_365d: [3, 6, 12, 24]
+    learned:                                # n_bins equal-sized groups, edges learned on each training fold
+      - "gap_regularity"
+      - "spend_90d_momentum"
+    n_bins: 6
+    # ordinal: one ordered number per bin (fine for trees). onehot: one 0/1 column per bin, needed by linear
+    # models to use non-monotonic shapes like the U-shape of spend_90d_momentum.
+    encode: "ordinal"                       # ordinal | onehot
 
 preprocessing:
   # Structural gaps (EDA 6.1): history values that don't exist yet, e.g. days since the previous purchase on a
@@ -113,7 +153,7 @@ cv:
 
 models:
   classification:
-    type: "gradient_boosting"                   # random_forest | gradient_boosting | hist_gradient_boosting | logistic_regression | dummy
+    type: "random_forest"                   # random_forest | gradient_boosting | hist_gradient_boosting | logistic_regression | dummy
     # Fixed params per model type: only the entry of `type` is used, and tuned params overwrite these.
     params:
       random_forest: {random_state: 42}
@@ -121,6 +161,9 @@ models:
       # early_stopping off: a fixed number of trees, chosen by the search (sklearn's "auto" would switch it on
       # only above 10,000 rows, and would hold out part of each training fold)
       hist_gradient_boosting: {max_iter: 300, learning_rate: 0.05, early_stopping: false}
+      # liblinear: fast, and fits both penalties below (saga also mixes them, but took up to 30 s per fit here).
+      # Needs scaled inputs: set preprocessing.scaler to "standard", and binning.encode to "onehot" (see binning).
+      logistic_regression: {solver: "liblinear", max_iter: 1000}
   regression:
     type: null                              # TODO: regression models
 
@@ -153,6 +196,10 @@ tuning:
       min_samples_leaf: {type: int, low: 10, high: 100}     # larger = smoother leaves, less overfitting
       l2_regularization: {type: float, low: 0.001, high: 10.0, log: true}  # penalty on leaf values
       max_features: {type: float, low: 0.5, high: 1.0}      # share of features tried per split
+      class_weight: {type: categorical, choices: [null, "balanced"]}
+    logistic_regression:
+      C: {type: float, low: 0.001, high: 10.0, log: true}  # inverse penalty strength: smaller = simpler model
+      l1_ratio: {type: categorical, choices: [0.0, 1.0]}    # 0: L2 (ridge), 1: L1 (lasso, sets useless columns to 0)
       class_weight: {type: categorical, choices: [null, "balanced"]}
 
 threshold:

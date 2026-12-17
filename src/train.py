@@ -124,6 +124,7 @@ def train(task: str, cfg: dict):
         **run,
         "config": cfg,
         "feature_names": list(model.estimator_[:-1].get_feature_names_out()),
+        "bin_edges": model.estimator_.named_steps["features"].bin_edges_,  # inner edges per binned feature
         "tuning_score_optimistic": tuning_score,     # chosen on the same folds it is scored on
         "threshold_score_optimistic": threshold_score,  # same: the cut was chosen on these folds
     }

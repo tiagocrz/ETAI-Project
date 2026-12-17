@@ -3,6 +3,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from src.features import engineered_inputs
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -25,8 +27,12 @@ def join_clientes(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
 
 
 def feature_columns(cfg: dict) -> list:
-    """The columns X is made of: the configured numeric and categorical features, plus joined clientes columns."""
-    return cfg["features"]["numeric"] + cfg["features"]["categorical"] + cfg["data"]["clientes_columns"]
+    """
+    The columns X is made of: the configured numeric and categorical features, joined clientes columns, and
+    any raw column an engineered or binned feature reads (the "features" step drops those that aren't features).
+    """
+    columns = cfg["features"]["numeric"] + cfg["features"]["categorical"] + cfg["data"]["clientes_columns"]
+    return columns + [col for col in engineered_inputs(cfg) if col not in columns]
 
 
 def split_xyg(df: pd.DataFrame, cfg: dict, task: str):

@@ -8,6 +8,8 @@ from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import MinMaxScaler, OneHotEncoder, OrdinalEncoder, RobustScaler, StandardScaler
 
+from src.features import binned_names, binning_settings, engineered_names
+
 FLAG_COLUMNS = ["is_first_purchase", "no_prior_gap"]
 
 
@@ -62,11 +64,27 @@ _ENCODERS = {
     "onehot": lambda: OneHotEncoder(handle_unknown="ignore", sparse_output=False),
     "ordinal": lambda: OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1),
 }
+# How the <feature>_bin columns reach the model (config: features.binning.encode). ordinal: one ordered number
+# per bin, scaled like the numeric columns, which trees can use as is. onehot: one 0/1 column per bin, which a
+# linear model needs to use a non-monotonic shape (e.g. the U-shape of spend_90d_momentum).
+_BIN_ENCODINGS = {
+    "ordinal": lambda prep_cfg: _SCALERS[prep_cfg["scaler"]](),
+    "onehot": lambda prep_cfg: OneHotEncoder(handle_unknown="ignore", sparse_output=False),
+}
 
 
 def build_structural_step(cfg: dict):
-    """The Pipeline step that handles structural gaps, as named in `preprocessing.structural_gaps`."""
-    prep_cfg = cfg["preprocessing"]
+    """
+    The Pipeline step that handles structural gaps, as named in `preprocessing.structural_gaps`. Only the
+    gap columns that are features get filled: one left out of `features.numeric` never reaches the model.
+    """
+    numeric = cfg["features"]["numeric"]
+    prep_cfg = dict(cfg["preprocessing"])
+    prep_cfg["structural_gap_min_prior"] = {col: needed for col, needed in prep_cfg["structural_gap_min_prior"].items()
+                                            if col in numeric}
+    if prep_cfg["structural_gaps"] == "constant_with_flags" and "prior_purchase_count" not in numeric:
+        raise ValueError("structural_gaps 'constant_with_flags' needs prior_purchase_count (it decides which "
+                         "rows have a gap and sets the flags): keep it in features.numeric, or use 'keep_nan'.")
     if prep_cfg["structural_gaps"] == "keep_nan" and prep_cfg["numeric_imputer"] != "none":
         raise ValueError("structural_gaps 'keep_nan' needs numeric_imputer 'none': an imputer would fill the "
                          "structural gaps too (e.g. a first purchase would get the median days since the "
@@ -75,9 +93,12 @@ def build_structural_step(cfg: dict):
 
 
 def build_preprocessor(cfg: dict) -> ColumnTransformer:
-    """Numeric columns: impute, then scale. Categorical columns: impute, then encode."""
+    """
+    Numeric columns: impute, then scale. Categorical columns: impute, then encode. Binned columns: encoded
+    as `features.binning.encode` says (they are never missing: a missing value has its own bin, -1).
+    """
     prep_cfg = cfg["preprocessing"]
-    numeric_columns = list(cfg["features"]["numeric"])
+    numeric_columns = cfg["features"]["numeric"] + engineered_names(cfg)  # engineered ones are numeric
     if prep_cfg["structural_gaps"] == "constant_with_flags":
         numeric_columns += FLAG_COLUMNS
     numeric_pipeline = Pipeline([
@@ -91,4 +112,5 @@ def build_preprocessor(cfg: dict) -> ColumnTransformer:
     return ColumnTransformer([
         ("numeric", numeric_pipeline, numeric_columns),
         ("categorical", categorical_pipeline, cfg["features"]["categorical"] + cfg["data"]["clientes_columns"]),
+        ("bins", _BIN_ENCODINGS[binning_settings(cfg)["encode"]](prep_cfg), binned_names(cfg)),
     ])
