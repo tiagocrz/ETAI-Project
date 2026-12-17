@@ -40,6 +40,7 @@ The data is prepared in two stages, and which stage a step belongs to matters:
   each CV fold and saved in `models/<task>.joblib`.
 
 The reason for each rule is in `notebooks/01_eda.ipynb`; the section numbers are given in brackets below.
+The longer reasoning behind each decision is in `docs/eda_decisions.md`, which uses the same section numbers.
 
 ### What cleaning does, in order
 1. **Types:** the purchase date becomes a date, and count columns become float in every file.
