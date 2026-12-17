@@ -14,7 +14,9 @@ data:
   targets:
     classification: "repeat_purchase_90d"
     regression: "spend_next_90d"            # never a feature
-  clientes_columns: []                      # columns joined from clientes.csv; empty = no join (TODO: pick in EDA)
+  # Columns joined from clientes.csv; empty = no join. None: the table holds identifiers, an empty column, and
+  # four candidates that repeat what we have or don't improve grouped CV (EDA 10).
+  clientes_columns: []
 
 cleaning:
   # Counts are float in train only because of NaNs; cast to float everywhere so dtypes match.
