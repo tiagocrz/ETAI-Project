@@ -27,6 +27,9 @@ cleaning:
     spend_365d: {min: 0, max: "prior_total_spend"}          # sign-flipped, or above all-time spend
     prior_max_purchase_value: {max: "prior_total_spend"}    # largest purchase above all purchases together
   validity_tolerance: 0.01                  # rounding allowed in the rules above (one cent)
+  # Exact fill of days_since_previous_purchase and prior_mean_gap_days from each other, tenure and the prior
+  # purchase count, where the row has what the formula needs (EDA 9.1). The gaps left go to the imputer.
+  recover_gap_identity: true
   structural_zeros:                         # column: [lowest, highest] prior purchase count where a gap means 0 (EDA 6.1)
     prior_min_purchase_value: [0, 0]        # no earlier purchase: no spend
     prior_max_purchase_value: [0, 0]
@@ -69,7 +72,9 @@ features:
     - "spend_365d"
     # other
     - "random_noise"                        # kept as a sanity check: should end up useless
-  categorical: ["payment_type", "salesperson", "commercial_zone", "transport_method", "warehouse", "document_series"]
+  # Left out (EDA 7.3): "document_series" records when the purchase was made, not anything about it: Series 2
+  # since 2022, and the same return rate in every series.
+  categorical: ["payment_type", "salesperson", "commercial_zone", "transport_method", "warehouse"]
 
 preprocessing:
   # Structural gaps (EDA 6.1): history values that don't exist yet, e.g. days since the previous purchase on a
@@ -109,7 +114,7 @@ preprocessing:
     - "purchase_count_365d"
     - "spend_365d"
   # The ~3% MCAR gaps and the values blanked in cleaning (EDA 9). Trees: none (they keep NaN; needs keep_nan).
-  # Other models: iterative, with constant_with_flags (EDA 9.2: 21-47% of the median's error; KNN was worse).
+  # Other models: iterative, with constant_with_flags (EDA 9.2: 21-46% of the median's error; KNN was worse).
   numeric_imputer: "none"                   # none | iterative | median | mean
   categorical_imputer: "most_frequent"      # every model (EDA 9.3)
   encoder: "onehot"                         # onehot | ordinal

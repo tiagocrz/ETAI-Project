@@ -55,7 +55,7 @@ _TRANSFORMS = {
     "yeo_johnson": lambda: PowerTransformer(method="yeo-johnson", standardize=False),
 }
 # The ~3% MCAR gaps and the values blanked in cleaning (EDA 9). Each entry takes the seed. "iterative" predicts
-# each column with gaps from all the other numeric columns; in EDA 9.2 it guessed hidden values with 21-47% of
+# each column with gaps from all the other numeric columns; in EDA 9.2 it guessed hidden values with 21-46% of
 # the median's error, so it is the choice for models that can't handle NaN.
 _NUMERIC_IMPUTERS = {
     "iterative": lambda seed: IterativeImputer(random_state=seed),
