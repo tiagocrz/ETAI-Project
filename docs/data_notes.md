@@ -1,6 +1,7 @@
 # Data notes
 
-Raw profile of the four input files. These are observations only: no cleaning decisions yet.
+Raw profile of the four input files. These are observations only. The decisions are in `notebooks/01_eda.ipynb`,
+and the open questions at the end are answered there (section numbers given with each answer).
 Generated 2026-11-10 with a scratch pandas script (pandas 3.0.3).
 
 > **Location:** `data/raw/` 
@@ -149,11 +150,20 @@ Encoders must handle unseen levels, `commercial_zone` above all.
 
 Values are anonymised strings with a code prefix, e.g. `Country CT11: ...` and `Postal code PC828: ...`.
 
-## Open questions for the cleaning step
+## Open questions for the cleaning step (answered)
 
 1. Drop the 65 all-NaN train rows? Each has a target but no features.
+   **Yes, from training only** (EDA 6.4). Test has no such rows.
 2. What should the regression do with the 229 returners that have no `spend_next_90d`?
+   **Open: for the regression stage.** They have no target value to learn from.
 3. Are the ~16 negative history values (and 15 negative `spend_365d`) errors to set to NaN, or a meaningful encoding?
+   **Errors, set to NaN in cleaning** (EDA 4.1). The `-4` in the two day columns is then recovered exactly where the
+   row allows it (EDA 9.1). `prior_mean_purchase_value` is dropped instead.
 4. Why do ~258 rows have `days_since_previous_purchase` NaN while `prior_purchase_count > 0`?
+   **65 are the empty rows, and the other 193 are random (MCAR) gaps** (EDA 6.2-6.3). Most are now recovered
+   exactly in cleaning (EDA 9.1).
 5. How should unseen test categories be handled, especially `commercial_zone`, where 21% of test is unseen?
+   **The encoder ignores levels it never saw** (`handle_unknown="ignore"`), so those rows count as an unknown level of that column.
 6. Which `clientes` columns are usable? Likely `country_or_region`, `commercial_region` and `customer_since_year`. The near-unique ones are not, and `customer_type` is empty.
+   **None is joined** (EDA 10): the candidates repeat what we have or show no difference per customer, and none
+   improves grouped CV.
