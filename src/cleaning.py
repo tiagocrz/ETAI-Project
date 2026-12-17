@@ -101,6 +101,8 @@ def fill_structural_zeros(df: pd.DataFrame, structural_zeros: dict) -> pd.DataFr
     [lowest, highest] prior purchase count where it is filled. Only NaN values are touched.
     """
     out = df.copy()
+    if "prior_purchase_count" not in out.columns:
+        return out
     count = out["prior_purchase_count"]
     for col, (lowest, highest) in structural_zeros.items():
         if col in out.columns:
