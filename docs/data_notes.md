@@ -47,7 +47,7 @@ Generated 2026-11-10 with a scratch pandas script (pandas 3.0.3).
 ## Missingness patterns (train)
 
 - **65 rows (0.99%) are NaN in all 37 non-key columns.** Only `ID`, `customer_id` and `repeat_purchase_90d` are filled. That's why so many columns show exactly 0.99% missing. Test has no such rows.
-- About 260 rows (3.98%) are missing `payment_type`, `salesperson`, `transport_method`, `warehouse` and `spend_365d` together. Test has the same block at 3.04%.
+- About 260 rows (3.98%) are missing in each of `payment_type`, `salesperson`, `transport_method`, `warehouse` and `spend_365d`. They are **not** missing together: 65 of those rows are the empty rows above, and the remaining ~195 per column are separate gaps (any two columns share at most 7 rows, EDA 6.2). Test: about 3% each.
 - The `prior_*` and `days_since_previous_purchase` columns are missing for 10–23% of rows. This is mostly structural: 603 rows have `prior_purchase_count == 0`, while 861 rows have `days_since_previous_purchase` NaN. That leaves about 258 NaNs not explained by "first purchase".
 - **Negative values** where they shouldn't be possible: `days_since_previous_purchase` (16), `prior_mean_purchase_value` (16), `prior_mean_gap_days` (16), `spend_365d` (15).
 
