@@ -1,8 +1,10 @@
 """Model registry and the full Pipeline: features -> structural -> prep -> select -> model."""
 from sklearn.dummy import DummyClassifier
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.ensemble import GradientBoostingClassifier, HistGradientBoostingClassifier, RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 
+from src.features import build_feature_step
 from src.preprocessing import build_preprocessor, build_structural_step
 from src.selection import build_selector
 
@@ -10,31 +12,40 @@ _MODELS = {
     "classification": {
         "dummy": DummyClassifier,
         "random_forest": RandomForestClassifier,
+        "logistic_regression": LogisticRegression,
+        "gradient_boosting": GradientBoostingClassifier,
+        "hist_gradient_boosting": HistGradientBoostingClassifier,  # faster: bins features into histograms
     },
     "regression": {},  # TODO: add regression models
 }
 
 
 def build_model(task: str, cfg: dict):
-    """Builds the model named in `cfg["models"][task]`, seeded with `cfg["seed"]` when it takes one."""
+    """
+    Builds the model named in `cfg["models"][task]["type"]` with its own entry of `params` (keyed by model
+    type, so switching type needs no other edit), seeded with `cfg["seed"]` when it takes one.
+    """
     model_cfg = cfg["models"][task]
-    if model_cfg["type"] not in _MODELS[task]:
-        raise ValueError(f"Unknown {task} model: {model_cfg['type']}. Options: {list(_MODELS[task])}")
-    model = _MODELS[task][model_cfg["type"]](**(model_cfg.get("params") or {}))
+    model_type = model_cfg["type"]
+    if model_type not in _MODELS[task]:
+        raise ValueError(f"Unknown {task} model: {model_type}. Options: {list(_MODELS[task])}")
+    params = (model_cfg.get("params") or {}).get(model_type) or {}
+    model = _MODELS[task][model_type](**params)
     if "random_state" in model.get_params():
         model.set_params(random_state=cfg["seed"])
     return model
 
 
-def build_pipeline(task: str, cfg: dict) -> Pipeline:
+def build_pipeline(task: str, cfg: dict, memory=None) -> Pipeline:
     """
     Everything learned lives in this one Pipeline, so each CV fold re-fits all of it and the
-    saved model is the whole recipe.
+    saved model is the whole recipe. `memory` (a folder, or None) caches the fitted steps before the
+    model, so tuning trials that share them do not refit them.
     """
     return Pipeline([
-        ("features", "passthrough"),  # TODO: FeatureEngineer (src/features.py)
+        ("features", build_feature_step(cfg)),
         ("structural", build_structural_step(cfg)),
         ("prep", build_preprocessor(cfg)),
-        ("select", build_selector(cfg)),
+        ("select", build_selector(cfg, task)),
         ("model", build_model(task, cfg)),
-    ])
+    ], memory=memory)

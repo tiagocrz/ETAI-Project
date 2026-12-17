@@ -38,7 +38,8 @@ cleaning:
     prior_std_purchase_value: [0, 1]        # zero or one value: no spread
     prior_std_gap_days: [2, 2]              # one gap: no spread (with 0-1 purchases there is no gap: stays NaN)
 
-# X holds exactly these columns (plus any joined clientes columns). IDs, dates and targets never get in.
+# X holds exactly these columns (plus any joined clientes columns). IDs, dates and targets never get in
+# (the purchase date only as an input to the calendar features, dropped before the model).
 # Left out as redundant (EDA 4.1-4.2): "Total Liquido" and "Total a Pagar" are exact linear combinations of the
 # other amounts, and "prior_mean_purchase_value" is prior_total_spend / prior_purchase_count.
 features:
@@ -54,35 +55,74 @@ features:
     - "N_ Detalhes"
     - "invoice_count_current_purchase"
     # history
-    - "days_since_previous_purchase"
+    #- "days_since_previous_purchase"
     - "customer_tenure_days"
     - "prior_purchase_count"
     - "prior_total_spend"
     - "prior_std_purchase_value"
     - "prior_min_purchase_value"
     - "prior_max_purchase_value"
-    - "prior_mean_gap_days"
+    #- "prior_mean_gap_days"
     - "prior_std_gap_days"
     # rolling
     - "purchase_count_30d"
     - "spend_30d"
-    - "purchase_count_90d"
+    #- "purchase_count_90d"
     - "spend_90d"
-    - "purchase_count_180d"
+    #- "purchase_count_180d"
     - "spend_180d"
-    - "purchase_count_365d"
+    #- "purchase_count_365d"
     - "spend_365d"
     # other
     - "random_noise"                        # kept as a sanity check: should end up useless
   # Left out (EDA 7.3): "document_series" records when the purchase was made, not anything about it: Series 2
   # since 2022, and the same return rate in every series.
   categorical: ["payment_type", "salesperson", "commercial_zone", "transport_method", "warehouse"]
+  # Engineered features, by name from _FEATURES in src/features.py (all numeric). The raw columns they read are
+  # loaded even when left out of `numeric` above, but only the features listed here reach the model.
+  # Comment a line out to leave that feature out.
+  engineered:
+    # rhythm
+    - "recency_ratio"
+    #- "gap_regularity"
+    # rates and trends
+    - "spend_per_tenure_day"
+    #- "spend_90d_momentum"
+    - "count_trend_90d"
+    # this purchase
+    - "order_vs_usual"
+    - "discount_share"
+    # calendar (read purchase_date)
+    - "month"
+    - "end_of_month"
+    - "window_has_august"
+    - "window_has_december"
+  # Binning (docs/binning_decisions.md): each feature listed adds a "<feature>_bin" column next to the original,
+  # one group per range, missing values in their own group. A feature can be a raw column (loaded even if left
+  # out of `numeric`) or an engineered one (computed even if left out of `engineered`). Comment a line out to
+  # leave that bin out.
+  binning:
+    # Business cuts, feature: [edges]. Each group runs from one edge (included) to the next; [15, 91, 366]
+    # gives < 15, 15-90, 91-365 and 366+.
+    fixed:
+      days_since_previous_purchase: [15, 91, 366]
+      prior_mean_gap_days: [15, 31, 91]
+      purchase_count_90d: [1, 2, 3, 5]
+      purchase_count_180d: [1, 2, 4, 8]
+      purchase_count_365d: [3, 6, 12, 24]
+    learned:                                # n_bins equal-sized groups, edges learned on each training fold
+      - "gap_regularity"
+      - "spend_90d_momentum"
+    n_bins: 6
+    # ordinal: one ordered number per bin (fine for trees). onehot: one 0/1 column per bin, needed by linear
+    # models to use non-monotonic shapes like the U-shape of spend_90d_momentum.
+    encode: "ordinal"                       # ordinal | onehot
 
 preprocessing:
   # Structural gaps (EDA 6.1): history values that don't exist yet, e.g. days since the previous purchase on a
   # first purchase. keep_nan: left as NaN, for models that handle NaN (needs numeric_imputer: none).
   # constant_with_flags: filled with structural_fill_value, plus the flags is_first_purchase and no_prior_gap.
-  structural_gaps: "keep_nan"               # keep_nan | constant_with_flags
+  structural_gaps: "constant_with_flags"    # keep_nan | constant_with_flags (keep_nan only for NaN-native models)
   structural_gap_min_prior:                 # column: fewest prior purchases for the value to exist
     days_since_previous_purchase: 1
     prior_mean_gap_days: 2
@@ -93,56 +133,121 @@ preprocessing:
   numeric_transform: "none"                 # none | yeo_johnson
   transform_columns:                        # skewness > 1, and Yeo-Johnson brings it within [-1, 1] (EDA 7.4)
     # Not listed: "Total Portes", "Total Desc_ Global", "invoice_count_current_purchase" (no transform fixes
-    # them), "customer_tenure_days", "random_noise" (already about symmetric)
+    # them), "customer_tenure_days", "random_noise" (already about symmetric).
+    # Commented out: not in features.numeric (binned instead), and every column here must be a feature.
     - "Total Bruto"
     - "Total Imp_"
     - "Total Desc_ Linha"
     - "Custo"
     - "N_ Detalhes"
-    - "days_since_previous_purchase"
+    #- "days_since_previous_purchase"
     - "prior_purchase_count"
     - "prior_total_spend"
     - "prior_std_purchase_value"
     - "prior_min_purchase_value"
     - "prior_max_purchase_value"
-    - "prior_mean_gap_days"
+    #- "prior_mean_gap_days"
     - "prior_std_gap_days"
     - "purchase_count_30d"
     - "spend_30d"
-    - "purchase_count_90d"
+    #- "purchase_count_90d"
     - "spend_90d"
-    - "purchase_count_180d"
+    #- "purchase_count_180d"
     - "spend_180d"
-    - "purchase_count_365d"
+    #- "purchase_count_365d"
     - "spend_365d"
-  # The ~3% MCAR gaps and the values blanked in cleaning (EDA 9). Trees: none (they keep NaN; needs keep_nan).
-  # Other models: iterative, with constant_with_flags (EDA 9.2: 21-46% of the median's error; KNN was worse).
-  numeric_imputer: "none"                   # none | iterative | median | mean
+  # The ~3% MCAR gaps and the values blanked in cleaning (EDA 9). none: leaves NaN, only for NaN-native models.
+  # iterative: EDA 9.2, 21-46% of the median's error (KNN was worse).
+  numeric_imputer: "iterative"              # none | iterative | median | mean
   categorical_imputer: "most_frequent"      # every model (EDA 9.3)
   encoder: "onehot"                         # onehot | ordinal
   scaler: "none"                            # none | standard | minmax | robust
 
 selection:
-  type: "passthrough"
+  type: "vote"                              # passthrough (no selection) | vote | rfe
+  params: {min_votes: 2}                    # vote: columns chosen by >= min_votes of the 3 models (random forest, mutual information, L1)
+  # Tuned together with the model; keyed by selector type, like tuning.search_spaces is keyed by model type
+  search_spaces:
+    vote:
+      min_votes: {type: int, low: 1, high: 3}
 
-# Locked holdout: kept out of CV, used once for the final assessment (TODO: scored by `evaluate`).
-holdout:
-  strategy: "stratified_group"
-  size: 0.2
-
+# No locked holdout: nested CV gives the honest estimate, so every labelled row is used.
 cv:
-  strategy: "stratified_group"
-  n_splits: 5
+  # Picks the splitter for every loop (nested CV outer + inner, threshold tuning, final search); the training
+  # flow is the same: nested CV with tuning and threshold tuning, then tune on all rows, refit and save.
+  # time_series: expanding yearly folds; 12-month blocks counted back from the last training date, the last
+  #   n_splits blocks are validated in turn, each trained on all older years. Always time-ordered: test.csv
+  #   holds later purchases. `python main.py compare` shows two runs on the same folds year by year.
+  strategy: "time_series"
+  n_splits: 5                               # outer loop (time_series: the last 5 years are validated)
+  inner_n_splits: 3                      # inner loop + threshold tuning; null = n_splits
+                                            # time_series: set 3 (the last 3 years of each outer-training part);
+                                            # outer fold 1 has only 5 yearly blocks, so 5 is impossible and 4
+                                            # leaves an inner fold of ~4 months after the gap
+  time_gap: true                            # true = drop training rows within time_gap_days
+                                            # of each validation block, false = no gap
+  time_gap_days: 90                         # target gap
+  window_years: 6                        # null = expanding (each fold trains on all older years); W = sliding:
+                                            # only the W years before each validation year, and the final model
+                                            # only on the last W years. Needs inner_n_splits <= W - 1 (the inner
+                                            # loop splits those W years, so inner folds train on 1 to W-1 years)
   metrics: ["roc_auc", "accuracy", "f1", "balanced_accuracy"]
 
 models:
   classification:
-    type: "random_forest"                   # random_forest | dummy
-    params: {n_estimators: 200, random_state: 42, n_jobs: -1, class_weight: balanced}
+    type: "random_forest"                   # random_forest | gradient_boosting | hist_gradient_boosting | logistic_regression | dummy
+    # Fixed params per model type: only the entry of `type` is used, and tuned params overwrite these.
+    params:
+      random_forest: {random_state: 42}
+      gradient_boosting: {n_estimators: 300, learning_rate: 0.05, max_depth: 3}
+      # early_stopping off: a fixed number of trees, chosen by the search (sklearn's "auto" would switch it on
+      # only above 10,000 rows, and would hold out part of each training fold)
+      hist_gradient_boosting: {max_iter: 300, learning_rate: 0.05, early_stopping: false}
+      # liblinear: fast, and fits both penalties below (saga also mixes them, but took up to 30 s per fit here).
+      # Needs scaled inputs: set preprocessing.scaler to "standard", and binning.encode to "onehot" (see binning).
+      logistic_regression: {solver: "liblinear", max_iter: 1000}
   regression:
     type: null                              # TODO: regression models
 
-threshold: 0.5                              # TODO: choose on out-of-fold probabilities
+# Tuning (src/tuning.py): an Optuna study, sampler picked below. Search spaces are keyed by model type;
+# params go to the "model" step. Used by both cv strategies (inner loop and final search).
+tuning:
+  enabled: true
+  n_trials: 40                              # Optuna trials per search
+  metric: "roc_auc"                         # either roc_auc or balanced_accuracy
+  sampler: "tpe"                            # tpe | random | grid (grid: small search spaces only)
+  search_spaces:
+    random_forest:
+      n_estimators: {type: int, low: 100, high: 500}
+      max_depth: {type: int, low: 2, high: 20}
+      min_samples_leaf: {type: int, low: 1, high: 50}       # larger = smoother leaves, less overfitting
+      min_samples_split: {type: int, low: 2, high: 50}
+      max_features: {type: categorical, choices: ["sqrt", "log2", 0.3, 0.5]}  # features tried per split
+      class_weight: {type: categorical, choices: [null, "balanced"]}
+    gradient_boosting:
+      n_estimators: {type: int, low: 100, high: 800}
+      learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
+      max_depth: {type: int, low: 2, high: 6}
+      min_samples_leaf: {type: int, low: 1, high: 70}       # larger = smoother leaves, less overfitting
+      subsample: {type: float, low: 0.5, high: 1.0}         # rows sampled per tree (< 1: stochastic boosting)
+      max_features: {type: categorical, choices: [null, "sqrt", 0.5]}  # features tried per split; null = all
+    hist_gradient_boosting:
+      max_iter: {type: int, low: 100, high: 800}            # number of trees
+      learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
+      max_leaf_nodes: {type: int, low: 8, high: 64}         # tree size (grows leaf-wise, not by depth)
+      min_samples_leaf: {type: int, low: 10, high: 100}     # larger = smoother leaves, less overfitting
+      l2_regularization: {type: float, low: 0.001, high: 10.0, log: true}  # penalty on leaf values
+      max_features: {type: float, low: 0.5, high: 1.0}      # share of features tried per split
+      class_weight: {type: categorical, choices: [null, "balanced"]}
+    logistic_regression:
+      C: {type: float, low: 0.001, high: 10.0, log: true}  # inverse penalty strength: smaller = simpler model
+      l1_ratio: {type: categorical, choices: [0.0, 1.0]}    # 0: L2 (ridge), 1: L1 (lasso, sets useless columns to 0)
+      class_weight: {type: categorical, choices: [null, "balanced"]}
+
+threshold:
+  method: "tuned"   # tuned: F1-best cut on the inner CV folds (TunedThresholdClassifierCV) | fixed: use `value`
+  metric: "f1"      # what the tuned threshold maximizes (the Kaggle metric)
+  value: 0.5        # only for method: fixed
 
 output:
   models_dir: "models"
