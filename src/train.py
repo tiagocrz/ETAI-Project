@@ -12,11 +12,11 @@ from datetime import datetime
 import joblib
 
 from src.cleaning import clean, drop_duplicate_rows, drop_empty_rows
-from src.data import ROOT, join_clientes, load_raw, split_xyg
-from src.evaluate import build_scorers, nested_cross_validate, save_run, summarize_folds
+from src.data import ROOT, join_clientes, load_raw, regression_rows, split_xyg
+from src.evaluate import build_scorers, display_score, nested_cross_validate, save_run, summarize_folds
 from src.models import build_pipeline
 from src.splitting import build_cv, describe_window, window_rows
-from src.tuning import fit_with_threshold, tune_pipeline
+from src.tuning import fit_final, tune_pipeline, unwrap_pipeline
 
 
 def config_hash(cfg: dict) -> str:
@@ -26,22 +26,38 @@ def config_hash(cfg: dict) -> str:
 
 def load_training_data(cfg: dict, task: str):
     """
-    Loads, cleans and de-duplicates train.csv and drops the rows with no features at all. Returns
-    (X, y, groups, dates); the purchase dates are only used by the time split and never enter X.
+    Loads, cleans and de-duplicates train.csv and drops the rows with no features at all; for regression,
+    keeps only the rows `regression_rows` allows. Returns (X, y, groups, dates); the purchase dates are only
+    used by the time split and never enter X.
     """
     df = load_raw(cfg, "train_file")
     df = clean(df, cfg)
     df = drop_duplicate_rows(df, cfg["data"]["id_column"])
     df = drop_empty_rows(df, cfg["features"]["numeric"] + cfg["features"]["categorical"])
     df = join_clientes(df, cfg)
+    if task == "regression":
+        df = df[print_regression_rows(df, cfg)]
     X, y, groups = split_xyg(df, cfg, task)
     return X, y, groups, df[cfg["data"]["date_column"]]
+
+
+def print_regression_rows(df, cfg: dict):
+    """Returns the `regression_rows` mask and prints how many returners it keeps and why it drops the rest."""
+    keep = regression_rows(df, cfg)
+    targets = cfg["data"]["targets"]
+    returned = df[targets["classification"]] == 1
+    no_spend = returned & df[targets["regression"]].isna()
+    late = returned & ~no_spend & ~keep
+    print(f"Regression rows: {keep.sum()} of {returned.sum()} returners ({no_spend.sum()} without spend, "
+          f"{late.sum()} more within {cfg['data']['regression_drop_last_days']} days of the last training date)")
+    return keep
 
 
 def print_scores(scores: dict, title: str):
     print(title)
     for name, s in scores.items():
-        print(f"  {name:<18s} {s['mean']:.3f} ± {s['std']:.3f}")
+        shown, mean = display_score(name, s["mean"])
+        print(f"  {shown:<24s} {mean:.3f} ± {s['std']:.3f}")
 
 
 def write_json(obj: dict, path):
@@ -78,14 +94,14 @@ def train(task: str, cfg: dict):
          strategy) and scores the result on its validation part;
       2. the search runs once more to pick the final params, on all rows, or with a sliding window
          (`cv.window_years`) only on the last W years, the same rule every CV fold follows;
-      3. the final model is refit on those rows with its threshold and saved, with a run record that
-         later comparisons (`python main.py compare`) read.
+      3. the final model is refit on those rows (classification: with its threshold) and saved, with a run
+         record that later comparisons (`python main.py compare`) read.
+    `cfg` is the task's config (main.py merges `task_overrides[task]` in). Regression trains only on the rows
+    `regression_rows` keeps, so its CV folds and scores are about customers who actually returned.
     """
-    if task == "regression":
-        raise NotImplementedError("TODO: train the regressor on rows with repeat_purchase_90d == 1")
     X, y, groups, dates = load_training_data(cfg, task)
     memory = tempfile.mkdtemp(prefix="pipeline_cache_")  # caches the fitted prep steps for this run only
-    scorers = build_scorers(cfg["cv"]["metrics"])
+    scorers = build_scorers(cfg["cv"]["metrics"][task])
     outer_cv, inner_cv = build_cv(cfg, dates, "outer"), build_cv(cfg, dates, "inner")
     model_type = cfg["models"][task]["type"]
     tuning_text = f"{cfg['tuning']['n_trials']} trials per search" if cfg["tuning"]["enabled"] else "no tuning"
@@ -103,22 +119,24 @@ def train(task: str, cfg: dict):
     rows_text = f"the last {window} years ({len(X_fit)} rows)" if window else "all rows"
     best_params, tuning_score = tune_pipeline(task, cfg, X_fit, y_fit, g_fit, inner_cv, memory)
     print(f"Final params (searched on {rows_text}): {best_params}")
-    model, threshold = fit_with_threshold(build_pipeline(task, cfg, memory).set_params(**best_params), cfg, X_fit, y_fit,
-                                          g_fit, inner_cv)
-    threshold_score = getattr(model, "best_score_", None)  # only the tuned method has one
-    print(f"Decision threshold ({cfg['threshold']['method']}): {threshold:.3f}"
-          + ("" if threshold_score is None else f", {cfg['threshold']['metric']} {threshold_score:.3f} on inner CV")
-          + f". All-positive baseline F1: {2 * y_fit.mean() / (1 + y_fit.mean()):.3f}")
+    model, threshold, threshold_score = fit_final(task, build_pipeline(task, cfg, memory).set_params(**best_params),
+                                                  cfg, X_fit, y_fit, g_fit, inner_cv)
+    if task == "classification":
+        print(f"Decision threshold ({cfg['threshold']['method']}): {threshold:.3f}"
+              + ("" if threshold_score is None else f", {cfg['threshold']['metric']} {threshold_score:.3f} on inner CV")
+              + f". All-positive baseline F1: {2 * y_fit.mean() / (1 + y_fit.mean()):.3f}")
 
+    pipeline = unwrap_pipeline(model)
     print(f"Feature selection ({cfg['selection']['type']}): the final model keeps "
-          f"{len(model.estimator_[:-1].get_feature_names_out())} columns")
-    model.estimator_.set_params(memory=None)  # the saved model must not point to the temporary cache
+          f"{len(pipeline[:-1].get_feature_names_out())} columns")
+    pipeline.set_params(memory=None)  # the saved model must not point to the temporary cache
 
     run = {
         "task": task,
         "trained_at": datetime.now().isoformat(timespec="seconds"),
         "config_hash": config_hash(cfg),
         "model_type": model_type,
+        "target_transform": cfg["models"][task].get("target_transform"),  # regression only, else None
         "cv_strategy": cfg["cv"]["strategy"],
         "time_gap": cfg["cv"]["time_gap"],
         "window_years": window,                     # None = expanding window
@@ -131,8 +149,8 @@ def train(task: str, cfg: dict):
     meta = {
         **run,
         "config": cfg,
-        "feature_names": list(model.estimator_[:-1].get_feature_names_out()),
-        "bin_edges": model.estimator_.named_steps["features"].bin_edges_,  # inner edges per binned feature
+        "feature_names": list(pipeline[:-1].get_feature_names_out()),
+        "bin_edges": pipeline.named_steps["features"].bin_edges_,  # inner edges per binned feature
         "tuning_score_optimistic": tuning_score,     # chosen on the same folds it is scored on
         "threshold_score_optimistic": threshold_score,  # same: the cut was chosen on these folds
     }

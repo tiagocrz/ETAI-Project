@@ -2,6 +2,7 @@
 Command-line entry point. Parses arguments, loads the config and calls src/. No logic here.
 
     python main.py train --task classification [--config configs/dev.yaml]
+    python main.py train --task regression [--config configs/dev.yaml]
     python main.py predict [--config configs/dev.yaml]
     python main.py compare --runs <timestamp_a> <timestamp_b> [--metric f1] [--config configs/dev.yaml]
 """
@@ -39,6 +40,24 @@ def load_config(path: str = None) -> dict:
     return cfg
 
 
+TASK_OVERRIDE_KEYS = {"features", "preprocessing", "selection", "cv"}  # data, targets, output, seed stay shared
+
+
+def task_config(cfg: dict, task: str) -> dict:
+    """
+    The config one task trains with: `task_overrides[task]` deep-merged on top (same rules as the files in
+    configs/), so e.g. the regressor can use other features or preprocessing than the classifier. The
+    `task_overrides` block itself is dropped, so the saved meta and config hash hold exactly what the model used.
+    """
+    overrides = (cfg.get("task_overrides") or {}).get(task) or {}
+    not_allowed = set(overrides) - TASK_OVERRIDE_KEYS
+    if not_allowed:
+        raise ValueError(f"task_overrides.{task} may only set {sorted(TASK_OVERRIDE_KEYS)}, not {sorted(not_allowed)}")
+    merged = deep_merge(cfg, overrides)
+    merged.pop("task_overrides", None)
+    return merged
+
+
 def parse_args():
     parser = argparse.ArgumentParser(description="ETAI project: repeat purchase and spend prediction.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -47,7 +66,7 @@ def parse_args():
     train_parser.add_argument("--task", choices=["classification", "regression"], required=True)
     train_parser.add_argument("--config", default=str(BASE_CONFIG))
 
-    predict_parser = commands.add_parser("predict", help="load the saved model and write the Kaggle CSV")
+    predict_parser = commands.add_parser("predict", help="load the saved models and write the Kaggle and regression CSVs")
     predict_parser.add_argument("--config", default=str(BASE_CONFIG))
 
     compare_parser = commands.add_parser("compare", help="fold-by-fold comparison of two runs on the same folds")
@@ -62,7 +81,7 @@ def main():
     args = parse_args()
     cfg = load_config(args.config)
     if args.command == "train":
-        train(args.task, cfg)
+        train(args.task, task_config(cfg, args.task))
     elif args.command == "predict":
         run_predict(cfg)
     elif args.command == "compare":

@@ -24,11 +24,33 @@ Put the four CSVs in `data/raw/`, then from the repo root:
 
 ```bash
 python main.py train --task classification   # CV scores, then saves models/classification.joblib
-python main.py predict                        # writes results/submission_classification.csv (Kaggle format)
+python main.py train --task regression       # CV scores, then saves models/regression.joblib
+python main.py predict                        # writes the Kaggle CSV and the regression CSV
 ```
 
-Add `--config configs/dev.yaml` to either command for a fast smoke run (writes to `models/dev`, `results/dev`).
+`predict` writes `results/submission_classification.csv` (Kaggle format: `ID, repeat_purchase_90d`, every test
+row) and, once a regression model is saved, `results/submission_regression.csv` (`ID, repeat_purchase_90d,
+spend_next_90d`, only the rows predicted to return).
+
+Add `--config configs/dev.yaml` to any command for a fast smoke run (writes to `models/dev`, `results/dev`).
 Settings live in `config.yaml`; files in `configs/` only override the keys that differ.
+
+## Regression
+The regressor predicts `spend_next_90d` for customers who return. It trains only on rows that returned and have a
+known spend, and it leaves out purchases from the last `data.regression_drop_last_days` (90) days of `train.csv`,
+because their spend windows run past the end of the data (`notebooks/05_end_of_data_check.ipynb`). Classification
+keeps those rows. Its scores (RMSE, MAE, R²) are computed in euros, on customers who actually returned.
+
+- `models.regression.type`: `dummy` (mean baseline), `ridge`, `random_forest`, `gradient_boosting`,
+  `hist_gradient_boosting`, `xgboost`, `lightgbm`.
+- `models.regression.target_transform`: `none` or `log1p` (the model learns log(1 + spend); predictions are turned
+  back into euros).
+- `task_overrides.regression`: settings for the regressor only (`features`, `preprocessing`, `selection`, `cv`),
+  merged on top of the config like the files in `configs/`. For example, ridge needs scaled inputs while the
+  classifier does not: `task_overrides: {regression: {preprocessing: {scaler: "standard"}}}`.
+
+Printed scores show RMSE and MAE as positive numbers. The run records, the scoreboard and `compare` keep
+scikit-learn's names and signs (`neg_root_mean_squared_error` = −RMSE), so higher is always better.
 
 ## Choosing features
 Raw columns are switched on or off in the `features.numeric` and `features.categorical` lists of `config.yaml`.
@@ -61,7 +83,7 @@ out its line.
 
 ## Comparing two runs
 Every `train` run saves a record in `results/runs/` named by its timestamp (e.g. `2026-11-30T12-39-22.json`), so the files
-sort by date, and adds one row to `results/runs_classification.csv`, which lists every run with its timestamp, model,
+sort by date, and adds one row to `results/runs_<task>.csv` (`runs_classification.csv` or `runs_regression.csv`), which lists every run with its timestamp, model,
 `cv_strategy`, `folds_id` and mean scores.
 To compare two runs validation year by validation year:
 
@@ -69,17 +91,17 @@ To compare two runs validation year by validation year:
 python main.py compare --runs <run_a> <run_b> --metric f1
 ```
 
-where `<run_a>` and `<run_b>` are the timestamps as listed in `runs_classification.csv`, e.g.
+where `<run_a>` and `<run_b>` are the timestamps as listed in `runs_<task>.csv`, e.g.
 `--runs 2026-11-30T12:39:22 2026-11-30T13:05:10`.
 Add `--config configs/dev.yaml` to compare runs saved in `results/dev/runs/`.
 
-`--metric` is any metric in `cv.metrics` (default `f1`). The output is one row per validation year with both
+`--metric` is any metric in `cv.metrics.<task>` of the runs' task (default `f1`; for regression use e.g. `--metric neg_root_mean_squared_error`). Both runs must be of the same task. The output is one row per validation year with both
 scores and their difference (first − second), then the mean difference and in how many years the first run scores
 higher. There is no p-value: the yearly folds are few and ordered in time, so read whether one run is better in
 every period or only in some.
 
 The comparison only works when both runs were validated on the same rows, i.e. they share the same `folds_id`
-(same `cv.n_splits` and cleaned data). Check this in `runs_classification.csv`. How the runs *trained* may differ:
+(same `cv.n_splits` and cleaned data). Check this in `runs_<task>.csv`. How the runs *trained* may differ:
 comparing a sliding-window run (`cv.window_years: 3`) with an expanding one (`cv.window_years: null`) is how to test
 whether dropping older years helps, and `compare` prints that line ("Training differs: …") when it applies.
 
