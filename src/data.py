@@ -38,9 +38,9 @@ def feature_columns(cfg: dict) -> list:
 def regression_rows(df: pd.DataFrame, cfg: dict) -> pd.Series:
     """
     Training data only: the rows the regressor learns from. A row must have returned (the regressor is only
-    used for predicted returners), have a known spend (229 returners have none), and be dated more than
-    `data.regression_drop_last_days` days before the last date of the training data, because the 90-day
-    spend window of those late purchases runs past the end of the data (notebook 05). The cutoff is counted
+    used for predicted returners), have a known spend (196 returners have none after cleaning), and be dated
+    more than `data.regression_drop_last_days` days before the last date of the training data, because the
+    90-day spend window of those late purchases runs past the end of the data (notebook 05). The cutoff is counted
     from the end of `df` as given, so call it on the full training data, never on a fold. Rows without a
     date are dropped.
     """

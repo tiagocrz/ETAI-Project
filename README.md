@@ -43,8 +43,6 @@ keeps those rows. Its scores (RMSE, MAE, R²) are computed in euros, on customer
 
 - `models.regression.type`: `dummy` (mean baseline), `ridge`, `random_forest`, `gradient_boosting`,
   `hist_gradient_boosting`, `xgboost`, `lightgbm`.
-- `models.regression.target_transform`: `none` or `log1p` (the model learns log(1 + spend); predictions are turned
-  back into euros).
 - `task_overrides.regression`: settings for the regressor only (`features`, `preprocessing`, `selection`, `cv`),
   merged on top of the config like the files in `configs/`. For example, ridge needs scaled inputs while the
   classifier does not: `task_overrides: {regression: {preprocessing: {scaler: "standard"}}}`.

@@ -136,7 +136,6 @@ def train(task: str, cfg: dict):
         "trained_at": datetime.now().isoformat(timespec="seconds"),
         "config_hash": config_hash(cfg),
         "model_type": model_type,
-        "target_transform": cfg["models"][task].get("target_transform"),  # regression only, else None
         "cv_strategy": cfg["cv"]["strategy"],
         "time_gap": cfg["cv"]["time_gap"],
         "window_years": window,                     # None = expanding window

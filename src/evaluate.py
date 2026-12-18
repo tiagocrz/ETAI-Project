@@ -169,7 +169,7 @@ def compare_runs(cfg: dict, timestamp_a: str, timestamp_b: str, metric: str) -> 
     table["a"], table["b"] = folds_a[metric], folds_b[metric]
     table["difference"] = table["a"] - table["b"]
 
-    print(f"{metric}, fold by fold:  a = {timestamp_a} ({model_text(a)}),  b = {timestamp_b} ({model_text(b)})")
+    print(f"{metric}, fold by fold:  a = {timestamp_a} ({a['model_type']}),  b = {timestamp_b} ({b['model_type']})")
     training = [training_text(run) for run in (a, b)]
     if training[0] != training[1]:
         print(f"Training differs: a = {training[0]}, b = {training[1]}")
@@ -178,12 +178,6 @@ def compare_runs(cfg: dict, timestamp_a: str, timestamp_b: str, metric: str) -> 
     print(f"Mean difference (a - b): {diff.mean():+.4f} ± {diff.std(ddof=1):.4f} (std over folds); "
           f"a scores higher in {int((diff > 0).sum())} of {len(diff)} validation years.")
     return table
-
-
-def model_text(run: dict) -> str:
-    """The model of a run, with its target transform when it has one (e.g. 'random_forest, log1p target')."""
-    transform = run.get("target_transform")
-    return run["model_type"] + (f", {transform} target" if transform and transform != "none" else "")
 
 
 def training_text(run: dict) -> str:
@@ -210,7 +204,7 @@ def save_run(task: str, cfg: dict, run: dict) -> Path:
 
 def append_scoreboard(task: str, cfg: dict, run: dict, run_path: Path):
     """Appends one row per run to results_dir/runs_<task>.csv: when, which settings, and mean/std per metric."""
-    row = {"timestamp": run["trained_at"], "config_hash": run["config_hash"], "model": model_text(run),
+    row = {"timestamp": run["trained_at"], "config_hash": run["config_hash"], "model": run["model_type"],
            "cv_strategy": run["cv_strategy"], "time_gap": "" if run["time_gap"] is None else str(run["time_gap"]),
            "window_years": run.get("window_years") or "", "folds_id": run["folds_id"],
            "threshold": "" if run["threshold"] is None else run["threshold"], "run_file": run_path.name}

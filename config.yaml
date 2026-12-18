@@ -9,7 +9,7 @@ data:
   clientes_file: "clientes.csv"
   sample_submission_file: "sample_submission.csv"
   id_column: "ID"
-  group_column: "customer_id"               # customers repeat across rows: CV is grouped on this
+  group_column: "customer_id"               # customers repeat across rows (the time split ignores it: see cv)
   date_column: "purchase_date"
   targets:
     classification: "repeat_purchase_90d"
@@ -151,9 +151,10 @@ selection:
 cv:
   # Picks the splitter for every loop (nested CV outer + inner, threshold tuning, final search); the training
   # flow is the same: nested CV with tuning and threshold tuning, then tune on all rows, refit and save.
-  # time_series: expanding yearly folds; 12-month blocks counted back from the last training date, the last
-  #   n_splits blocks are validated in turn, each trained on all older years. Always time-ordered: test.csv
-  #   holds later purchases. `python main.py compare` shows two runs on the same folds year by year.
+  # time_series: yearly folds; 12-month blocks counted back from the last training date, the last n_splits
+  #   blocks are validated in turn, each trained on the window_years before it (or all older years). Always
+  #   time-ordered: test.csv holds later purchases. `python main.py compare` shows two runs on the same folds
+  #   year by year.
   strategy: "time_series"
   n_splits: 5                               # outer loop (time_series: the last 5 years are validated)
   inner_n_splits: 3                      # inner loop + threshold tuning; null = n_splits
@@ -187,16 +188,12 @@ models:
       logistic_regression: {solver: "liblinear", max_iter: 1000}
   regression:
     type: "lightgbm"                   # dummy | ridge | random_forest | gradient_boosting | hist_gradient_boosting | xgboost | lightgbm
-    # none: learn spend in euros. log1p: learn log(1 + spend), much less skewed (skewness 3.0 -> -0.6); predictions
-    # are turned back into euros, so the scores stay in euros. It tends to predict closer to the median than the
-    # mean, which can help MAE and hurt RMSE: compare both with `python main.py compare`.
-    target_transform: "none"                # none | log1p
     params:
       dummy: {strategy: "mean"}
       ridge: {}                             # needs scaled inputs: task_overrides.regression.preprocessing.scaler
       random_forest: {}
       gradient_boosting: {n_estimators: 300, learning_rate: 0.05, max_depth: 3}
-      # loss "gamma" (or "poisson") fits positive, skewed targets in euros, without a target transform
+      # loss "gamma" (or "poisson") fits a positive, skewed target like spend, still predicting in euros
       hist_gradient_boosting: {max_iter: 300, learning_rate: 0.05, early_stopping: false, loss: "squared_error"}
       xgboost: {n_estimators: 300, learning_rate: 0.05, n_jobs: 1}   # n_jobs 1: the CV already runs in parallel
       # subsample_freq 1: LightGBM ignores `subsample` (tuned) unless rows are re-sampled every k trees

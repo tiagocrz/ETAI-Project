@@ -1,6 +1,4 @@
 """Model registry and the full Pipeline: features -> structural -> prep -> select -> model."""
-import numpy as np
-from sklearn.compose import TransformedTargetRegressor
 from sklearn.dummy import DummyClassifier, DummyRegressor
 from sklearn.ensemble import (GradientBoostingClassifier, GradientBoostingRegressor, HistGradientBoostingClassifier,
                               HistGradientBoostingRegressor, RandomForestClassifier, RandomForestRegressor)
@@ -42,35 +40,10 @@ _MODELS = {
     },
 }
 
-# Regression only (config: models.regression.target_transform). log1p: the model learns log(1 + spend), which
-# is much less skewed, and predictions are turned back into euros, so every score is still on the euro scale.
-_TARGET_TRANSFORMS = {
-    "none": None,
-    "log1p": (np.log1p, np.expm1),
-}
-
-
-def target_transform(task: str, cfg: dict):
-    """The (function, inverse) pair of `models.regression.target_transform`, or None (also for classification)."""
-    if task != "regression":
-        return None
-    name = cfg["models"]["regression"].get("target_transform") or "none"
-    if name not in _TARGET_TRANSFORMS:
-        raise ValueError(f"Unknown models.regression.target_transform: {name}. Options: {list(_TARGET_TRANSFORMS)}")
-    return _TARGET_TRANSFORMS[name]
-
-
-def model_param_prefix(task: str, cfg: dict) -> str:
-    """How the model's params are named in the Pipeline: inside the target transform they sit one level deeper."""
-    return "model__regressor__" if target_transform(task, cfg) else "model__"
-
-
 def build_model(task: str, cfg: dict):
     """
     Builds the model named in `cfg["models"][task]["type"]` with its own entry of `params` (keyed by model
-    type, so switching type needs no other edit), seeded with `cfg["seed"]` when it takes one. For regression
-    with a target transform, the model is wrapped in a TransformedTargetRegressor (after seeding, because the
-    wrapper would hide `random_state` one level down).
+    type, so switching type needs no other edit), seeded with `cfg["seed"]` when it takes one.
     """
     model_cfg = cfg["models"][task]
     model_type = model_cfg["type"]
@@ -80,10 +53,6 @@ def build_model(task: str, cfg: dict):
     model = _MODELS[task][model_type](**params)
     if "random_state" in model.get_params():
         model.set_params(random_state=cfg["seed"])
-    transform = target_transform(task, cfg)
-    if transform:
-        func, inverse_func = transform
-        model = TransformedTargetRegressor(regressor=model, func=func, inverse_func=inverse_func)
     return model
 
 

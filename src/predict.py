@@ -38,11 +38,9 @@ def describe_model(meta: dict) -> str:
     """One line on a loaded model: type, when it was trained and how it was validated."""
     gap_text = {True: ", with gap", False: ", no gap"}.get(meta.get("time_gap"), "")
     threshold = meta.get("threshold")
-    transform = meta.get("target_transform")
     return (f"{meta['task']} {meta.get('model_type')} trained {meta['trained_at']} "
             f"(cv.strategy {meta.get('cv_strategy')}{gap_text}, {describe_window(meta.get('window_years'))}"
-            + ("" if threshold is None else f", threshold {threshold:.3f}")
-            + ("" if not transform or transform == "none" else f", {transform} target") + ")")
+            + ("" if threshold is None else f", threshold {threshold:.3f}") + ")")
 
 
 def run_predict(cfg: dict):
