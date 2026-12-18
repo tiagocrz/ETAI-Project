@@ -107,7 +107,7 @@ def train(task: str, cfg: dict):
     tuning_text = f"{cfg['tuning']['n_trials']} trials per search" if cfg["tuning"]["enabled"] else "no tuning"
 
     print(f"Nested CV of {model_type} ({describe_cv(cfg)}, {tuning_text}):")
-    fold_scores, _, folds_id = nested_cross_validate(task, cfg, X, y, groups, outer_cv, inner_cv, scorers, dates,
+    fold_scores, oof, folds_id = nested_cross_validate(task, cfg, X, y, groups, outer_cv, inner_cv, scorers, dates,
                                                   memory)
     print(fold_scores.round(3).to_string(index=False))
     cv_scores = summarize_folds(fold_scores, scorers)
@@ -144,9 +144,11 @@ def train(task: str, cfg: dict):
         "threshold": threshold,
         "cv_scores": cv_scores,                     # nested CV: the honest estimate
         "folds": fold_scores.to_dict("records"),
+        # out-of-fold predictions, column by column ({"row": [...], "y_pred": [...], ...}); read with pd.DataFrame
+        "oof": {col: values.tolist() for col, values in oof.items()},  # tolist: plain Python numbers for JSON
     }
     meta = {
-        **run,
+        **{key: value for key, value in run.items() if key != "oof"},  # the client and SHAP don't need them
         "config": cfg,
         "feature_names": list(pipeline[:-1].get_feature_names_out()),
         "bin_edges": pipeline.named_steps["features"].bin_edges_,  # inner edges per binned feature

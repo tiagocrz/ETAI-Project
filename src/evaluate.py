@@ -6,7 +6,6 @@ import hashlib
 import json
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 from sklearn.metrics import fbeta_score, get_scorer, make_scorer
 from sklearn.model_selection import cross_validate
@@ -69,15 +68,13 @@ def nested_cross_validate(task: str, cfg: dict, X, y, groups, outer_cv, inner_cv
     rows, which took no part in the tuning. Adapted from the course helper, with groups. `outer_cv` and
     `inner_cv` come from the same `cv.strategy`, so a time split stays time-ordered in both loops.
 
-    Returns (fold_scores, oof_pred, folds_id): one row per outer fold (fold sizes, the time blocks for the
+    Returns (fold_scores, oof, folds_id): one row per outer fold (fold sizes, the time blocks for the
     time split, train and validation score of `tuning.metric[task]`, their gap, every validation metric, the
-    inner best score, the threshold and the chosen params); the out-of-fold prediction for every row
-    (probability of class 1 for classification, NaN for rows no fold validates); and the fingerprint of
-    the outer folds (see `folds_fingerprint`).
+    inner best score, the threshold and the chosen params); the out-of-fold predictions (see
+    `out_of_fold_rows`); and the fingerprint of the outer folds (see `folds_fingerprint`).
     """
     metric = cfg["tuning"]["metric"][task]
-    rows = []
-    oof_pred = np.full(len(X), np.nan)
+    rows, oof = [], []
     outer_folds = list(outer_cv.split(X, y, groups))
     for fold, (train_idx, val_idx) in enumerate(outer_folds, start=1):
         X_train, y_train, g_train = X.iloc[train_idx], y.iloc[train_idx], groups.iloc[train_idx]
@@ -90,8 +87,7 @@ def nested_cross_validate(task: str, cfg: dict, X, y, groups, outer_cv, inner_cv
 
         train_score = scorers[metric](pipeline, X_train, y_train)
         val_scores = {name: scorer(pipeline, X_val, y_val) for name, scorer in scorers.items()}
-        oof_pred[val_idx] = (pipeline.predict_proba(X_val)[:, 1] if task == "classification"
-                             else pipeline.predict(X_val))
+        oof.append(out_of_fold_rows(task, pipeline, fold, X_val, y_val, groups.iloc[val_idx], dates.iloc[val_idx]))
         rows.append({"fold": fold, **fold_sizes(cfg, dates, train_idx, val_idx),
                      "train": train_score, "validation": val_scores[metric],
                      "gap": train_score - val_scores[metric], **val_scores,
@@ -101,7 +97,25 @@ def nested_cross_validate(task: str, cfg: dict, X, y, groups, outer_cv, inner_cv
         threshold_text = "" if threshold is None else f", threshold {threshold:.3f}"
         print(f"  outer fold {fold}: {shown} {val_shown:.3f} ({inner_text}), params {best_params}"
               f"{threshold_text}")
-    return pd.DataFrame(rows), oof_pred, folds_fingerprint(X, outer_folds)
+    return pd.DataFrame(rows), pd.concat(oof, ignore_index=True), folds_fingerprint(X, outer_folds)
+
+
+def out_of_fold_rows(task: str, pipeline, fold: int, X_val, y_val, groups_val, dates_val) -> pd.DataFrame:
+    """
+    One row per validation row of an outer fold, predicted by the model fitted without it: its label in
+    train.csv (`row`), customer, purchase date, fold, true value and prediction (probability of returning for
+    classification, spend in euros for regression), plus the 0/1 decision with the fold's threshold for
+    classification. Saved in the run record, for residual plots and for looking at runs row by row.
+    """
+    table = pd.DataFrame({"row": X_val.index, "customer_id": groups_val.to_numpy(),
+                          "purchase_date": pd.to_datetime(dates_val).dt.strftime("%Y-%m-%d").to_numpy(),
+                          "fold": fold, "y_true": y_val.to_numpy()})
+    if task == "classification":
+        table["y_pred"] = pipeline.predict_proba(X_val)[:, 1]
+        table["decision"] = pipeline.predict(X_val)   # the threshold wrapper applies the fold's cut
+    else:
+        table["y_pred"] = pipeline.predict(X_val)
+    return table
 
 
 def fold_sizes(cfg: dict, dates, train_idx, val_idx) -> dict:
@@ -188,7 +202,7 @@ def training_text(run: dict) -> str:
 
 def save_run(task: str, cfg: dict, run: dict) -> Path:
     """
-    Saves one run record (strategy, folds fingerprint, fold table, CV scores) as
+    Saves one run record (strategy, folds fingerprint, fold table, CV scores, out-of-fold predictions) as
     results_dir/runs/<timestamp>.json, and appends its summary to the scoreboard. Named by timestamp
     so the files sort by date and `compare` can find a run by it; task, strategy and model are inside
     the record and in the scoreboard. Records are kept per run, so every run stays comparable.

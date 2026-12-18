@@ -83,6 +83,11 @@ out its line.
 Every `train` run saves a record in `results/runs/` named by its timestamp (e.g. `2026-11-30T12-39-22.json`), so the files
 sort by date, and adds one row to `results/runs_<task>.csv` (`runs_classification.csv` or `runs_regression.csv`), which lists every run with its timestamp, model,
 `cv_strategy`, `folds_id` and mean scores.
+The record also holds the out-of-fold predictions under `"oof"`: one entry per validated row, with its label in
+`train.csv` (`row`), `customer_id`, `purchase_date`, `fold`, `y_true`, `y_pred` (probability of returning, or spend
+in euros) and, for classification, the 0/1 `decision`. Read them with
+`pd.DataFrame(load_run(cfg, "<timestamp>")["oof"])` (`load_run` is in `src/evaluate.py`; dates come back as text).
+
 To compare two runs validation year by validation year:
 
 ```bash
