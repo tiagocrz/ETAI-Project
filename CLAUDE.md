@@ -104,7 +104,7 @@ The core comes from the course pipeline (`course_helpers.py`, weeks 3–8): `cle
 - Keep functions small, with docstrings that say *what* and *why*. Don't put theory explanations of class topics in code or docs.
 - Keep code simple and explainable. Every team member must be able to explain any line at the defense, and the code goes through plagiarism and AI-generation checks. Don't add techniques the team can't justify.
 - Use pinned versions in `requirements.txt`, and state the Python version in the README.
-- Clear notebook outputs before committing. Don't commit large generated files.
+- Don't commit large generated files.
 - Cite only peer-reviewed sources in the report and README. Never cite LLMs.
 
 ## Git workflow

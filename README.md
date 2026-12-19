@@ -51,10 +51,13 @@ The main decisions, in the order they were made, and where the evidence for each
    the last 5 years is validated on a model trained on the years before it.
    - **90-day gap:** the target looks 90 days ahead, so a training purchase 90 days or fewer before a validation year
      has a label that depends on purchases inside that year (a purchase exactly 90 days later still counts). Those rows are left out of that fold's training part.
-   - **Sliding 6-year window:** each fold, and the final model, trains only on the 6 most recent years. In notebook 02
-     (sections 5-6) it gave the best mean F1 for both the random forest and gradient boosting, by a small margin over
-     using every year. Older years also behave differently: the return rate per prior-purchase count falls 10-20
-     points in later years (`docs/binning_decisions.md`).
+   - **Sliding 6-year window:** each fold, and the final model, trains only on the 6 most recent years. Notebook 02
+     (sections 2-3) compares window sizes without tuning: from 5 years on, mean F1 stays within 0.02 across windows,
+     less than the 0.024-0.047 std over validation years, so no window clearly wins; 3 and 4 years are clearly worse.
+     We keep a sliding window rather than expanding because older years behave differently: the return rate per
+     prior-purchase count falls 10-20 points in later years (`docs/binning_decisions.md`). We keep 6 years, chosen in
+     an earlier run of the test, rather than switching to whichever window comes out on top in a comparison this
+     noisy.
 3. **Feature engineering** (`notebooks/03_feature_engineering.ipynb`, `src/features.py`). Ratios, trends and calendar
    features computed from each row's own columns, and bins (`docs/binning_decisions.md`). Five raw columns
    (`days_since_previous_purchase`, `prior_mean_gap_days`, `purchase_count_90d/180d/365d`) reach the model only
