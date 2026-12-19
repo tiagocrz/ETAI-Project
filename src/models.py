@@ -1,12 +1,25 @@
 """Model registry and the full Pipeline: features -> structural -> prep -> select -> model."""
-from sklearn.dummy import DummyClassifier
-from sklearn.ensemble import GradientBoostingClassifier, HistGradientBoostingClassifier, RandomForestClassifier
-from sklearn.linear_model import LogisticRegression
+from sklearn.dummy import DummyClassifier, DummyRegressor
+from sklearn.ensemble import (GradientBoostingClassifier, GradientBoostingRegressor, HistGradientBoostingClassifier,
+                              HistGradientBoostingRegressor, RandomForestClassifier, RandomForestRegressor)
+from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.pipeline import Pipeline
 
 from src.features import build_feature_step
 from src.preprocessing import build_preprocessor, build_structural_step
 from src.selection import build_selector
+
+
+# XGBoost and LightGBM are imported only when chosen, so the rest of the pipeline runs without them installed.
+def _xgboost(**params):
+    from xgboost import XGBRegressor
+    return XGBRegressor(**params)
+
+
+def _lightgbm(**params):
+    from lightgbm import LGBMRegressor
+    return LGBMRegressor(**params)
+
 
 _MODELS = {
     "classification": {
@@ -16,9 +29,16 @@ _MODELS = {
         "gradient_boosting": GradientBoostingClassifier,
         "hist_gradient_boosting": HistGradientBoostingClassifier,  # faster: bins features into histograms
     },
-    "regression": {},  # TODO: add regression models
+    "regression": {
+        "dummy": DummyRegressor,                                   # baseline: predicts the training mean
+        "ridge": Ridge,
+        "random_forest": RandomForestRegressor,
+        "gradient_boosting": GradientBoostingRegressor,
+        "hist_gradient_boosting": HistGradientBoostingRegressor,
+        "xgboost": _xgboost,
+        "lightgbm": _lightgbm,
+    },
 }
-
 
 def build_model(task: str, cfg: dict):
     """

@@ -57,8 +57,8 @@ def _suggest(trial, name: str, spec: dict):
 
 def tune_pipeline(task: str, cfg: dict, X, y, groups, cv, memory=None):
     """
-    Optuna study over `cfg["tuning"]["search_spaces"][<model type>]`: `tuning.n_trials` trials, each scored
-    as the mean of `tuning.metric` over `cv` (grouped by `groups`), with the sampler of `tuning.sampler`
+    Optuna study over `cfg["tuning"]["search_spaces"][task][<model type>]`: `tuning.n_trials` trials, each
+    scored as the mean of `tuning.metric[task]` over `cv` (grouped by `groups`), with the sampler of `tuning.sampler`
     seeded by `cfg["seed"]`. Only the search runs here; refitting is left to the caller, so nested CV and
     the final training refit on the rows they choose.
 
@@ -74,7 +74,7 @@ def tune_pipeline(task: str, cfg: dict, X, y, groups, cv, memory=None):
     if not tuning_cfg["enabled"]:
         return {}, None
     model_type = cfg["models"][task]["type"]
-    space = tuning_cfg["search_spaces"].get(model_type)
+    space = (tuning_cfg["search_spaces"].get(task) or {}).get(model_type)
     selection_cfg = cfg["selection"]
     selector_space = (selection_cfg.get("search_spaces") or {}).get(selection_cfg["type"]) or {}
     space = {f"model__{name}": spec for name, spec in (space or {}).items()}
@@ -89,7 +89,8 @@ def tune_pipeline(task: str, cfg: dict, X, y, groups, cv, memory=None):
     def objective(trial):
         params = {name: _suggest(trial, name, spec) for name, spec in space.items()}
         candidate = build_pipeline(task, cfg, memory).set_params(**params)
-        scores = cross_val_score(candidate, X, y, groups=groups, cv=cv, scoring=tuning_cfg["metric"], n_jobs=-1)
+        scores = cross_val_score(candidate, X, y, groups=groups, cv=cv, scoring=tuning_cfg["metric"][task],
+                                 n_jobs=-1)
         trial.set_user_attr("std", float(scores.std(ddof=1)))
         return scores.mean()
 
@@ -123,3 +124,21 @@ def fit_with_threshold(pipeline, cfg: dict, X, y, groups, cv):
     model = _THRESHOLDS[method](pipeline, cfg, folds).fit(X, y)
     threshold = model.best_threshold_ if method == "tuned" else model.threshold
     return model, float(threshold)
+
+
+def fit_final(task: str, pipeline, cfg: dict, X, y, groups, cv):
+    """
+    Fits a tuned pipeline the way its task needs: classification together with its decision threshold
+    (`fit_with_threshold`, on the folds of `cv`), regression as it is. Used by nested CV and the final model.
+    Returns (fitted model, threshold, threshold score); the last two are None for regression, and the score
+    is None for a fixed threshold.
+    """
+    if task == "classification":
+        model, threshold = fit_with_threshold(pipeline, cfg, X, y, groups, cv)
+        return model, threshold, getattr(model, "best_score_", None)  # only the tuned method has a score
+    return pipeline.fit(X, y), None, None
+
+
+def unwrap_pipeline(model):
+    """The fitted Pipeline inside a model: the threshold wrapper keeps it in `estimator_`; a regressor is one."""
+    return getattr(model, "estimator_", model)

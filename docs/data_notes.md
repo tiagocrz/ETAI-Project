@@ -155,7 +155,12 @@ Values are anonymised strings with a code prefix, e.g. `Country CT11: ...` and `
 1. Drop the 65 all-NaN train rows? Each has a target but no features.
    **Yes, from training only** (EDA 6.4). Test has no such rows.
 2. What should the regression do with the 229 returners that have no `spend_next_90d`?
-   **Open: for the regression stage.** They have no target value to learn from.
+   **Answered:** the regression drops them (there is no label to learn from). It also drops purchases from the
+   last 90 days of train.csv (`data.regression_drop_last_days`): in that window, return rates are normal but 49% of
+   returners have no spend (vs 5% in the same season of earlier years), and the median spend is lower, so the
+   spend windows are cut off by the end of the data (`notebooks/05_end_of_data_check.ipynb`). Classification keeps
+   those rows. After cleaning, the regression trains on 3,369 of 3,621 returners (196 without spend, 56 more in the
+   last 90 days).
 3. Are the ~16 negative history values (and 15 negative `spend_365d`) errors to set to NaN, or a meaningful encoding?
    **Errors, set to NaN in cleaning** (EDA 4.1). The `-4` in the two day columns is then recovered exactly where the
    row allows it (EDA 9.1). `prior_mean_purchase_value` is dropped instead.
