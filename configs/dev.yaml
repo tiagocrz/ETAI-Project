@@ -2,22 +2,26 @@
 cv:
   n_splits: 2
 
-models:
-  classification:
-    params:
-      random_forest: {n_estimators: 50}
-      gradient_boosting: {n_estimators: 50}
-      hist_gradient_boosting: {max_iter: 50}
-  regression:
-    params:
-      random_forest: {n_estimators: 50}
-      gradient_boosting: {n_estimators: 50}
-      hist_gradient_boosting: {max_iter: 50}
-      xgboost: {n_estimators: 50}
-      lightgbm: {n_estimators: 50}
-
 tuning:
   n_trials: 5
+  # Fewer trees: the number of trees is tuned, so it is shrunk in the search spaces (a fixed value in
+  # models.params would be overwritten by the search). Merged into the base ranges key by key.
+  search_spaces:
+    classification:
+      random_forest: {n_estimators: {low: 20, high: 50}}
+      gradient_boosting: {n_estimators: {low: 20, high: 50}}
+      hist_gradient_boosting: {max_iter: {low: 20, high: 50}}
+      adaboost: {n_estimators: {low: 20, high: 50}}
+      xgboost: {n_estimators: {low: 20, high: 50}}
+      lightgbm: {n_estimators: {low: 20, high: 50}}
+      catboost: {iterations: {low: 20, high: 50}}
+    regression:
+      random_forest: {n_estimators: {low: 20, high: 50}}
+      gradient_boosting: {n_estimators: {low: 20, high: 50}}
+      hist_gradient_boosting: {max_iter: {low: 20, high: 50}}
+      xgboost: {n_estimators: {low: 20, high: 50}}
+      lightgbm: {n_estimators: {low: 20, high: 50}}
+      catboost: {iterations: {low: 20, high: 50}}
 
 output:
   models_dir: "models/dev"

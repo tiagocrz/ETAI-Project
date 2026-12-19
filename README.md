@@ -26,6 +26,7 @@ Put the four CSVs in `data/raw/`, then from the repo root:
 python main.py train --task classification   # CV scores, then saves models/classification.joblib
 python main.py train --task regression       # CV scores, then saves models/regression.joblib
 python main.py predict                        # writes the Kaggle CSV and the regression CSV
+python main.py sweep                          # trains every model of the sweep lists, both tasks (see "Model sweep")
 ```
 
 `predict` writes `results/submission_classification.csv` (Kaggle format: `ID, repeat_purchase_90d`, every test
@@ -101,13 +102,10 @@ loses a row.
 | `scaler` | `none` | `standard` |
 | `categorical_imputer` | `most_frequent` | `most_frequent` |
 
-`config.yaml` uses `constant_with_flags` and the `iterative` imputer, which work for every model. Tree models that handle NaN can also use `keep_nan` with `numeric_imputer: none` (see below). Linear models also need these two keys, in an override in `configs/`:
-
-```yaml
-preprocessing:
-  numeric_transform: "yeo_johnson"
-  scaler: "standard"
-```
+`config.yaml` uses `constant_with_flags`, the `iterative` imputer and the `standard` scaler, which work for every
+model (trees only use the order of the values, so scaling changes nothing for them). Tree models that handle NaN can
+also use `keep_nan` with `numeric_imputer: none` (see below). Linear models, SVM and KNN can also use
+`numeric_transform: "yeo_johnson"`.
 
 - `keep_nan` needs `numeric_imputer: none`, and the pipeline raises an error otherwise: an imputer would also fill
   the gaps of first purchases, giving them a history they don't have. It works with `selection.type: vote` (its
@@ -142,8 +140,8 @@ known spend, and it leaves out purchases from the last `data.regression_drop_las
 because their spend windows run past the end of the data (`notebooks/05_end_of_data_check.ipynb`). Classification
 keeps those rows. Its scores (RMSE, MAE, R²) are computed in euros, on customers who actually returned.
 
-- `models.regression.type`: `dummy` (mean baseline), `ridge`, `random_forest`, `gradient_boosting`,
-  `hist_gradient_boosting`, `xgboost`, `lightgbm`.
+- `models.regression.type`: `dummy` (mean baseline), `ridge`, `lasso`, `elastic_net`, `svr`, `decision_tree`,
+  `random_forest`, `gradient_boosting`, `hist_gradient_boosting`, `xgboost`, `lightgbm`, `catboost`.
 - `task_overrides.regression`: settings for the regressor only (`features`, `preprocessing`, `selection`, `cv`),
   merged on top of the config like the files in `configs/`. For example, ridge needs scaled inputs while the
   classifier does not: `task_overrides: {regression: {preprocessing: {scaler: "standard"}}}`.
@@ -179,6 +177,24 @@ with missing values (e.g. first purchases) in their own group, `-1`. The chosen 
 A binned feature can be a raw column or an engineered one, and it is loaded or computed even when the original is
 left out of `numeric` or `engineered`. To use only the bin, comment out the original; to leave a bin out, comment
 out its line.
+
+## Model sweep
+`python main.py sweep` trains every model listed in `sweep.classification` and `sweep.regression` of `config.yaml`,
+one after the other, each exactly as `python main.py train` would with that `models.<task>.type` (nested CV, then
+tuning on all rows). Every run lands in `results/runs_<task>.csv` on the same folds, so
+`notebooks/07_model_comparison.ipynb` can rank them. Each model is saved in `models/sweep/<task>/<model>/`, so the
+final models in `models/` are not touched; after choosing, set `models.<task>.type` and run `python main.py train`
+once more.
+
+```bash
+python main.py sweep --task classification          # one task (default: both)
+python main.py sweep --models svm catboost          # only these models of the lists, e.g. to resume
+python main.py sweep --config configs/dev.yaml      # fast smoke run
+```
+
+A model that fails is reported and the sweep carries on; the failed models are listed at the end.
+`models.<task>.params` holds only the fixed settings the search does not tune (e.g. `n_jobs`, `verbose`); every
+tuned hyperparameter and its range is in `tuning.search_spaces`.
 
 ## Comparing two runs
 Every `train` run saves a record in `results/runs/` named by its timestamp (e.g. `2026-11-30T12-39-22.json`), so the files

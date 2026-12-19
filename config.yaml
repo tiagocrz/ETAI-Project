@@ -28,7 +28,7 @@ data:
 # classifier keeps scaler "none". Saved in each model's meta, so every model shows the settings it used.
 task_overrides:
   classification: {}
-  regression: {}
+  regression: {preprocessing: {numeric_transform: "yeo_johnson"}}
 
 cleaning:
   # Counts are float in train only because of NaNs; cast to float everywhere so dtypes match.
@@ -128,7 +128,7 @@ features:
     n_bins: 6
     # ordinal: one ordered number per bin (fine for trees). onehot: one 0/1 column per bin, needed by linear
     # models to use non-monotonic shapes like the U-shape of spend_90d_momentum.
-    encode: "ordinal"                       # ordinal | onehot
+    encode: "onehot"                       # ordinal | onehot
 
 preprocessing:
   # Structural gaps (EDA 6.1): history values that don't exist yet, e.g. days since the previous purchase on a
@@ -180,7 +180,7 @@ preprocessing:
   numeric_imputer: "iterative"              # none | iterative | median | mean
   categorical_imputer: "most_frequent"      # every model (EDA 9.3)
   encoder: "onehot"                         # onehot | ordinal
-  scaler: "none"                            # none | standard | minmax | robust
+  scaler: "standard"                            # none | standard | minmax | robust
 
 selection:
   type: "vote"                              # passthrough (no selection) | vote | rfe
@@ -219,29 +219,45 @@ cv:
 
 models:
   classification:
-    type: "random_forest"                   # random_forest | gradient_boosting | hist_gradient_boosting | logistic_regression | dummy
-    # Fixed params per model type: only the entry of `type` is used, and tuned params overwrite these.
+    # dummy | logistic_regression | naive_bayes | svm | decision_tree | random_forest | adaboost | gradient_boosting
+    # | hist_gradient_boosting | xgboost | lightgbm | catboost
+    type: "catboost"
+    # Fixed settings per model type that the search does not tune: only the entry of `type` is used. Tuned
+    # params live in tuning.search_spaces, not here. Models without an entry use the library defaults; the seed
+    # is set from `seed`.
     params:
-      random_forest: {random_state: 42}
-      gradient_boosting: {n_estimators: 300, learning_rate: 0.05, max_depth: 3}
       # early_stopping off: a fixed number of trees, chosen by the search (sklearn's "auto" would switch it on
       # only above 10,000 rows, and would hold out part of each training fold)
-      hist_gradient_boosting: {max_iter: 300, learning_rate: 0.05, early_stopping: false}
-      # liblinear: fast, and fits both penalties below (saga also mixes them, but took up to 30 s per fit here).
-      # Needs scaled inputs: set preprocessing.scaler to "standard", and binning.encode to "onehot" (see binning).
+      hist_gradient_boosting: {early_stopping: false}
+      # liblinear: fast, and fits both penalties below (saga also mixes them, but took up to 30 s per fit here)
       logistic_regression: {solver: "liblinear", max_iter: 1000}
-  regression:
-    type: "lightgbm"                   # dummy | ridge | random_forest | gradient_boosting | hist_gradient_boosting | xgboost | lightgbm
-    params:
-      dummy: {strategy: "mean"}
-      ridge: {}                             # needs scaled inputs: task_overrides.regression.preprocessing.scaler
-      random_forest: {}
-      gradient_boosting: {n_estimators: 300, learning_rate: 0.05, max_depth: 3}
-      # loss "gamma" (or "poisson") fits a positive, skewed target like spend, still predicting in euros
-      hist_gradient_boosting: {max_iter: 300, learning_rate: 0.05, early_stopping: false, loss: "squared_error"}
-      xgboost: {n_estimators: 300, learning_rate: 0.05, n_jobs: 1}   # n_jobs 1: the CV already runs in parallel
+      xgboost: {n_jobs: 1}                  # n_jobs 1: the CV already runs in parallel
       # subsample_freq 1: LightGBM ignores `subsample` (tuned) unless rows are re-sampled every k trees
-      lightgbm: {n_estimators: 300, learning_rate: 0.05, subsample_freq: 1, n_jobs: 1, verbose: -1}
+      lightgbm: {subsample_freq: 1, n_jobs: 1, verbose: -1}
+      # allow_writing_files off: no catboost_info/ folder of training logs in the repo
+      catboost: {thread_count: 1, verbose: 0, allow_writing_files: false}
+  regression:
+    # dummy | ridge | lasso | elastic_net | svr | decision_tree | random_forest | gradient_boosting
+    # | hist_gradient_boosting | xgboost | lightgbm | catboost
+    type: "lasso"
+    params:
+      # loss "gamma" (or "poisson") would fit a positive, skewed target like spend, still predicting in euros
+      hist_gradient_boosting: {early_stopping: false}
+      lasso: {max_iter: 10000}              # the default 1000 iterations can stop before converging
+      elastic_net: {max_iter: 10000}
+      xgboost: {n_jobs: 1}
+      lightgbm: {subsample_freq: 1, n_jobs: 1, verbose: -1}
+      catboost: {thread_count: 1, verbose: 0, allow_writing_files: false}
+
+# `python main.py sweep` (src/sweep.py): trains every model listed, one after the other, exactly as
+# `python main.py train` would with that `models.<task>.type`. Each model is saved under
+# <models_dir>/sweep/<task>/<model>/ (the final models in models_dir are left alone), and each run is added to
+# the scoreboard (results/runs_<task>.csv), which notebooks/07_model_comparison.ipynb reads.
+sweep:
+  classification: ["logistic_regression", "naive_bayes", "svm", "decision_tree", "random_forest", "adaboost",
+                   "gradient_boosting", "hist_gradient_boosting", "xgboost", "lightgbm", "catboost"]
+  regression: ["ridge", "lasso", "elastic_net", "svr", "decision_tree", "random_forest", "gradient_boosting",
+               "hist_gradient_boosting", "xgboost", "lightgbm", "catboost"]
 
 # Tuning (src/tuning.py): an Optuna study, sampler picked below. Metric and search spaces are keyed by task,
 # then (search spaces) by model type, because the same model name (e.g. random_forest) takes different params
@@ -281,9 +297,63 @@ tuning:
         C: {type: float, low: 0.001, high: 10.0, log: true}  # inverse penalty strength: smaller = simpler model
         l1_ratio: {type: categorical, choices: [0.0, 1.0]}    # 0: L2 (ridge), 1: L1 (lasso, sets useless columns to 0)
         class_weight: {type: categorical, choices: [null, "balanced"]}
+      naive_bayes:
+        var_smoothing: {type: float, low: 1.0e-12, high: 1.0e-2, log: true}  # variance added to every feature
+      svm:                                  # estimator__: the SVC inside the calibration wrapper (src/models.py)
+        estimator__C: {type: float, low: 0.01, high: 100.0, log: true}  # inverse penalty: smaller = smoother boundary
+        estimator__gamma: {type: float, low: 1.0e-4, high: 1.0, log: true}  # RBF width: larger = wigglier boundary
+        estimator__class_weight: {type: categorical, choices: [null, "balanced"]}
+      decision_tree:
+        max_depth: {type: int, low: 2, high: 20}
+        min_samples_leaf: {type: int, low: 1, high: 100}      # larger = smoother leaves, less overfitting
+        min_samples_split: {type: int, low: 2, high: 100}
+        criterion: {type: categorical, choices: ["gini", "entropy"]}
+        class_weight: {type: categorical, choices: [null, "balanced"]}
+      adaboost:
+        n_estimators: {type: int, low: 50, high: 500}         # number of stumps
+        learning_rate: {type: float, low: 0.01, high: 2.0, log: true}  # weight of each stump
+      xgboost:
+        n_estimators: {type: int, low: 100, high: 800}
+        learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
+        max_depth: {type: int, low: 2, high: 8}
+        min_child_weight: {type: float, low: 1.0, high: 50.0, log: true}   # larger = smoother leaves
+        subsample: {type: float, low: 0.5, high: 1.0}                      # rows sampled per tree
+        colsample_bytree: {type: float, low: 0.5, high: 1.0}               # columns sampled per tree
+        reg_lambda: {type: float, low: 0.001, high: 10.0, log: true}       # L2 penalty on leaf values
+      lightgbm:
+        n_estimators: {type: int, low: 100, high: 800}
+        learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
+        num_leaves: {type: int, low: 8, high: 64}                          # tree size (grows leaf-wise)
+        min_child_samples: {type: int, low: 10, high: 100}                 # larger = smoother leaves
+        subsample: {type: float, low: 0.5, high: 1.0}
+        colsample_bytree: {type: float, low: 0.5, high: 1.0}
+        reg_lambda: {type: float, low: 0.001, high: 10.0, log: true}
+        class_weight: {type: categorical, choices: [null, "balanced"]}
+      catboost:
+        iterations: {type: int, low: 100, high: 800}                       # number of trees
+        learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
+        depth: {type: int, low: 3, high: 8}                                # symmetric trees: 2^depth leaves
+        l2_leaf_reg: {type: float, low: 1.0, high: 10.0, log: true}        # L2 penalty on leaf values
+        # "None" as text: CatBoost drops a real null from its params, and then cloning the model fails
+        auto_class_weights: {type: categorical, choices: ["None", "Balanced"]}
     regression:                             # as for classification, without class_weight (no classes)
       ridge:
         alpha: {type: float, low: 0.01, high: 100.0, log: true}  # penalty strength: larger = simpler model
+      # Lasso, elastic net and SVR work on the spend in euros (mean ~1,900, sd ~2,600), so their ranges are
+      # on that scale
+      lasso:
+        alpha: {type: float, low: 0.1, high: 1000.0, log: true}  # penalty strength: larger = more coefficients at 0
+      elastic_net:
+        alpha: {type: float, low: 0.1, high: 1000.0, log: true}
+        l1_ratio: {type: float, low: 0.05, high: 1.0}          # share of L1 in the penalty: 1 = lasso, near 0 = ridge
+      svr:
+        C: {type: float, low: 10.0, high: 10000.0, log: true}  # inverse penalty strength, in euros
+        epsilon: {type: float, low: 1.0, high: 500.0, log: true}  # errors below this many euros cost nothing
+        gamma: {type: float, low: 1.0e-4, high: 1.0, log: true}
+      decision_tree:
+        max_depth: {type: int, low: 2, high: 20}
+        min_samples_leaf: {type: int, low: 1, high: 100}
+        min_samples_split: {type: int, low: 2, high: 100}
       random_forest:
         n_estimators: {type: int, low: 100, high: 500}
         max_depth: {type: int, low: 2, high: 20}
@@ -320,6 +390,11 @@ tuning:
         subsample: {type: float, low: 0.5, high: 1.0}
         colsample_bytree: {type: float, low: 0.5, high: 1.0}
         reg_lambda: {type: float, low: 0.001, high: 10.0, log: true}
+      catboost:
+        iterations: {type: int, low: 100, high: 800}
+        learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
+        depth: {type: int, low: 3, high: 8}
+        l2_leaf_reg: {type: float, low: 1.0, high: 10.0, log: true}
 
 threshold:
   method: "tuned"   # tuned: F1-best cut on the inner CV folds (TunedThresholdClassifierCV) | fixed: use `value`
