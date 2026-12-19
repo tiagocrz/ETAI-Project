@@ -14,7 +14,9 @@ data:
   targets:
     classification: "repeat_purchase_90d"
     regression: "spend_next_90d"            # never a feature
-  clientes_columns: ["commercial_region"]                      # columns joined from clientes.csv; empty = no join (TODO: pick in EDA)
+  # Columns joined from clientes.csv; empty = no join. None: the table holds identifiers, an empty column, and
+  # four candidates that repeat what we have or give no gain outside the noise in time-ordered CV (EDA 10).
+  clientes_columns: []
   # Regression trains only on rows that returned and have a known spend, and drops the purchases this many days
   # before the last date of train.csv: their spend windows run past the end of the data, so the spend is cut
   # short (notebooks/05_end_of_data_check.ipynb), while their return labels are complete. Regression only;
@@ -39,6 +41,9 @@ cleaning:
     spend_365d: {min: 0, max: "prior_total_spend"}          # sign-flipped, or above all-time spend
     prior_max_purchase_value: {max: "prior_total_spend"}    # largest purchase above all purchases together
   validity_tolerance: 0.01                  # rounding allowed in the rules above (one cent)
+  # Exact fill of days_since_previous_purchase and prior_mean_gap_days from each other, tenure and the prior
+  # purchase count, where the row has what the formula needs (EDA 9.1). The gaps left go to the imputer.
+  recover_gap_identity: true
   structural_zeros:                         # column: [lowest, highest] prior purchase count where a gap means 0 (EDA 6.1)
     prior_min_purchase_value: [0, 0]        # no earlier purchase: no spend
     prior_max_purchase_value: [0, 0]
@@ -82,7 +87,9 @@ features:
     - "spend_365d"
     # other
     - "random_noise"                        # kept as a sanity check: should end up useless
-  categorical: ["payment_type", "salesperson", "commercial_zone", "transport_method", "warehouse", "document_series"]
+  # Left out (EDA 7.3): "document_series" records when the purchase was made, not anything about it: Series 2
+  # since 2022, and the same return rate in every series.
+  categorical: ["payment_type", "salesperson", "commercial_zone", "transport_method", "warehouse"]
   # Engineered features, by name from _FEATURES in src/features.py (all numeric). The raw columns they read are
   # loaded even when left out of `numeric` above, but only the features listed here reach the model.
   # Comment a line out to leave that feature out.
@@ -128,13 +135,50 @@ preprocessing:
   # first purchase. keep_nan: left as NaN, for models that handle NaN (needs numeric_imputer: none).
   # constant_with_flags: filled with structural_fill_value, plus the flags is_first_purchase and no_prior_gap.
   structural_gaps: "constant_with_flags"    # keep_nan | constant_with_flags (keep_nan only for NaN-native models)
-  structural_gap_min_prior:                 # column: fewest prior purchases for the value to exist
-    days_since_previous_purchase: 1
-    prior_mean_gap_days: 2
+  # Column: fewest prior purchases for the value to exist. Only columns that reach the model are filled (in
+  # features.numeric or features.engineered); one used only through its bin keeps NaN, its bin's missing group.
+  structural_gap_min_prior:
+    days_since_previous_purchase: 1         # now only through its bin (features.binning)
+    prior_mean_gap_days: 2                  # now only through its bin (features.binning)
     prior_std_gap_days: 2                   # with exactly 2 it is 0, filled in cleaning
+    # engineered features built from those history values
+    recency_ratio: 2                        # needs prior_mean_gap_days
+    gap_regularity: 2                       # needs prior_mean_gap_days
+    spend_per_tenure_day: 1                 # tenure is 0 on a first purchase
+    order_vs_usual: 1                       # no usual order before the first purchase
   structural_fill_value: -1
-  numeric_imputer: "median"                 # none | median | mean (the ~3% MCAR gaps, EDA 6.3)
-  categorical_imputer: "most_frequent"
+  # Skewed columns (EDA 7.4): for models that use coefficients or distances. Trees only use the order of the
+  # values, so they keep "none". Yeo-Johnson picks one lambda per column, fitted on each fold's training rows.
+  numeric_transform: "none"                 # none | yeo_johnson
+  transform_columns:                        # skewness > 1, and Yeo-Johnson brings it within [-1, 1] (EDA 7.4)
+    # Not listed: "Total Portes", "Total Desc_ Global", "invoice_count_current_purchase" (no transform fixes
+    # them), "customer_tenure_days", "random_noise" (already about symmetric).
+    # Commented out: not in features.numeric (binned instead), and every column here must be a feature.
+    - "Total Bruto"
+    - "Total Imp_"
+    - "Total Desc_ Linha"
+    - "Custo"
+    - "N_ Detalhes"
+    #- "days_since_previous_purchase"
+    - "prior_purchase_count"
+    - "prior_total_spend"
+    - "prior_std_purchase_value"
+    - "prior_min_purchase_value"
+    - "prior_max_purchase_value"
+    #- "prior_mean_gap_days"
+    - "prior_std_gap_days"
+    - "purchase_count_30d"
+    - "spend_30d"
+    #- "purchase_count_90d"
+    - "spend_90d"
+    #- "purchase_count_180d"
+    - "spend_180d"
+    #- "purchase_count_365d"
+    - "spend_365d"
+  # The ~3% MCAR gaps and the values blanked in cleaning (EDA 9). none: leaves NaN, only for NaN-native models.
+  # iterative: EDA 9.2, 21-46% of the median's error (KNN was worse).
+  numeric_imputer: "iterative"              # none | iterative | median | mean
+  categorical_imputer: "most_frequent"      # every model (EDA 9.3)
   encoder: "onehot"                         # onehot | ordinal
   scaler: "none"                            # none | standard | minmax | robust
 

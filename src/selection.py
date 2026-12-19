@@ -16,6 +16,7 @@ import numpy as np
 from sklearn.base import BaseEstimator
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.feature_selection import RFE, SelectorMixin, mutual_info_classif, mutual_info_regression
+from sklearn.impute import SimpleImputer
 from sklearn.linear_model import Lasso, LinearRegression, LogisticRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
@@ -34,6 +35,10 @@ class VoteSelector(SelectorMixin, BaseEstimator):
 
     `task` ("classification" / "regression") picks the matching models. The L1 voter standardises the
     columns itself, so the config can keep `scaler: "none"` and the L1 vote still compares columns fairly.
+
+    NaN is allowed (`structural_gaps: keep_nan` with `numeric_imputer: none`, for NaN-native models): the forest
+    votes on the data as it is, and only the mutual information and L1 voters, which can't take NaN, vote on a
+    median-filled copy. The fill is used for voting only; the model after this step still gets the NaN.
     """
 
     def __init__(self, min_votes: int = 2, task: str = "classification", random_state=None):
@@ -43,7 +48,10 @@ class VoteSelector(SelectorMixin, BaseEstimator):
 
     def fit(self, X, y):
         """Counts the votes of the three voters for every column and stores the kept-column mask."""
-        X, y = validate_data(self, X, y)  # records n_features_in_, so transform checks the column count
+        # records n_features_in_, so transform checks the column count; NaN allowed (see the class docstring)
+        X, y = validate_data(self, X, y, ensure_all_finite="allow-nan")
+        # median-filled copy for the voters that can't take NaN; keep_empty_features keeps the column count
+        X_filled = SimpleImputer(strategy="median", keep_empty_features=True).fit_transform(X)
         if self.task == "classification":
             forest = RandomForestClassifier(n_estimators=200, min_samples_leaf=20,
                                             random_state=self.random_state, n_jobs=-1)
@@ -58,12 +66,12 @@ class VoteSelector(SelectorMixin, BaseEstimator):
         importance = forest.fit(X, y).feature_importances_
         # 0/1 columns (one-hot levels, flags) are passed as discrete, so their mutual information is
         # counted exactly instead of being estimated as if they were continuous.
-        binary = np.isin(X, [0, 1]).all(axis=0)
-        mi = mutual_info(X, y, discrete_features=binary, random_state=self.random_state)
+        binary = np.isin(X_filled, [0, 1]).all(axis=0)
+        mi = mutual_info(X_filled, y, discrete_features=binary, random_state=self.random_state)
         # Regression: standardise the target for the L1 voter, so alpha means the same whatever the scale
         # of spend (on raw spend, alpha=0.01 shrinks almost nothing and the vote keeps nearly every column).
         y_l1 = y if self.task == "classification" else (y - y.mean()) / y.std()
-        lasso_pipe = Pipeline([("scale", StandardScaler()), ("lasso", lasso)]).fit(X, y_l1)
+        lasso_pipe = Pipeline([("scale", StandardScaler()), ("lasso", lasso)]).fit(X_filled, y_l1)
         coef = np.abs(np.ravel(lasso_pipe["lasso"].coef_))
 
         self.votes_ = ((importance > importance.mean()).astype(int)
@@ -76,6 +84,11 @@ class VoteSelector(SelectorMixin, BaseEstimator):
 
     def _get_support_mask(self):
         return self.support_
+
+    def __sklearn_tags__(self):
+        tags = super().__sklearn_tags__()
+        tags.input_tags.allow_nan = True  # so transform() lets NaN through too
+        return tags
 
 
 # Every builder takes (params, seed, task) and returns a selector (or "passthrough").

@@ -1,6 +1,7 @@
 # Data notes
 
-Raw profile of the four input files. These are observations only: no cleaning decisions yet.
+Raw profile of the four input files. These are observations only. The decisions are in `notebooks/01_eda.ipynb`,
+and the open questions at the end are answered there (section numbers given with each answer).
 Generated 2026-11-10 with a scratch pandas script (pandas 3.0.3).
 
 > **Location:** `data/raw/` 
@@ -40,14 +41,14 @@ Generated 2026-11-10 with a scratch pandas script (pandas 3.0.3).
 | `purchase_date` range | 2015-07-11 → 2025-02-15 | 2025-05-24 → 2026-10-06 |
 | `purchase_date` missing | 65 (1.0%) | 0 |
 
-- **The test set is strictly later than train**, with a gap of about 3 months between them. A time-ordered validation split is worth comparing against `StratifiedGroupKFold`.
+- **The test set is strictly later than train**, with a gap of about 3 months between them. A time-ordered validation split is worth comparing against `StratifiedGroupKFold`. **Answered: the folds are time-ordered** (README, "How we got here").
 - 184 of the 206 test customers (932 of 986 rows) also appear in train. 22 test customers (54 rows) are new.
 - Train rows per year range from 335 (2015) to 782 (2021). 2025 has only 78 rows. 186 train rows fall within 90 days of the last train date.
 
 ## Missingness patterns (train)
 
 - **65 rows (0.99%) are NaN in all 37 non-key columns.** Only `ID`, `customer_id` and `repeat_purchase_90d` are filled. That's why so many columns show exactly 0.99% missing. Test has no such rows.
-- About 260 rows (3.98%) are missing `payment_type`, `salesperson`, `transport_method`, `warehouse` and `spend_365d` together. Test has the same block at 3.04%.
+- About 260 rows (3.98%) are missing in each of `payment_type`, `salesperson`, `transport_method`, `warehouse` and `spend_365d`. They are **not** missing together: 65 of those rows are the empty rows above, and the remaining ~195 per column are separate gaps (any two columns share at most 7 rows, EDA 6.2). Test: about 3% each.
 - The `prior_*` and `days_since_previous_purchase` columns are missing for 10–23% of rows. This is mostly structural: 603 rows have `prior_purchase_count == 0`, while 861 rows have `days_since_previous_purchase` NaN. That leaves about 258 NaNs not explained by "first purchase".
 - **Negative values** where they shouldn't be possible: `days_since_previous_purchase` (16), `prior_mean_purchase_value` (16), `prior_mean_gap_days` (16), `spend_365d` (15).
 
@@ -149,9 +150,10 @@ Encoders must handle unseen levels, `commercial_zone` above all.
 
 Values are anonymised strings with a code prefix, e.g. `Country CT11: ...` and `Postal code PC828: ...`.
 
-## Open questions for the cleaning step
+## Open questions for the cleaning step (answered)
 
 1. Drop the 65 all-NaN train rows? Each has a target but no features.
+   **Yes, from training only** (EDA 6.4). Test has no such rows.
 2. What should the regression do with the 229 returners that have no `spend_next_90d`?
    **Answered:** the regression drops them (there is no label to learn from). It also drops purchases from the
    last 90 days of train.csv (`data.regression_drop_last_days`): in that window, return rates are normal but 49% of
@@ -160,6 +162,13 @@ Values are anonymised strings with a code prefix, e.g. `Country CT11: ...` and `
    those rows. After cleaning, the regression trains on 3,369 of 3,621 returners (196 without spend, 56 more in the
    last 90 days).
 3. Are the ~16 negative history values (and 15 negative `spend_365d`) errors to set to NaN, or a meaningful encoding?
+   **Errors, set to NaN in cleaning** (EDA 4.1). The `-4` in the two day columns is then recovered exactly where the
+   row allows it (EDA 9.1). `prior_mean_purchase_value` is dropped instead.
 4. Why do ~258 rows have `days_since_previous_purchase` NaN while `prior_purchase_count > 0`?
+   **65 are the empty rows, and the other 193 are random (MCAR) gaps** (EDA 6.2-6.3). Most are now recovered
+   exactly in cleaning (EDA 9.1).
 5. How should unseen test categories be handled, especially `commercial_zone`, where 21% of test is unseen?
+   **The encoder ignores levels it never saw** (`handle_unknown="ignore"`), so those rows count as an unknown level of that column.
 6. Which `clientes` columns are usable? Likely `country_or_region`, `commercial_region` and `customer_since_year`. The near-unique ones are not, and `customer_type` is empty.
+   **None is joined** (EDA 10): the candidates repeat what we have or show no difference per customer, and none
+   gives a gain outside the noise in time-ordered CV.

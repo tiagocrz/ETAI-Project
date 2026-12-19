@@ -13,8 +13,9 @@ Grading (out of 20): classification 5 · regression 4 · EDA & cleaning 3 · cod
 
 ## Status
 <!-- Keep this current: what exists, what is a stub, what was decided. -->
-- [ ] Skeleton (`main.py`, `src/`, `config.yaml`): not built yet
-- [ ] EDA + cleaning decisions table
+- [x] Skeleton (`main.py`, `src/`, `config.yaml`)
+- [x] EDA + cleaning decisions table (verdict table at the end of `notebooks/01_eda.ipynb`; cleaning and
+  preprocessing documented in the README)
 - [ ] Classification: baseline → ≥5 models → feature selection → tuning
 - [ ] Regression: ≥4 models
 - [ ] Batch prediction + client interface

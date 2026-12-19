@@ -50,6 +50,122 @@ keeps those rows. Its scores (RMSE, MAE, R²) are computed in euros, on customer
 Printed scores show RMSE and MAE as positive numbers. The run records, the scoreboard and `compare` keep
 scikit-learn's names and signs (`neg_root_mean_squared_error` = −RMSE), so higher is always better.
 
+## How we got here
+The main decisions, in the order they were made, and where the evidence for each one is.
+
+1. **Exploration and cleaning** (`notebooks/01_eda.ipynb`, reasons in `docs/eda_decisions.md`). Impossible values
+   (the `1e9` code, the `-4` code, values above their upper bound) become NaN; the two gap columns are recovered
+   exactly where the row allows it; columns that only repeat others and `document_series` are dropped; the remaining
+   gaps are random (MCAR) and are imputed inside the Pipeline; no `clientes.csv` column is joined. Details in
+   "Cleaning and preprocessing" below.
+2. **Validation** (`notebooks/02_splitting-and-evaluation.ipynb`, `src/splitting.py`). We started with
+   customer-grouped CV (`StratifiedGroupKFold`), since customers repeat across rows. But `test.csv` holds purchases made
+   after all of `train.csv` (EDA 2.2), and a grouped split mixes the years, so it trains on purchases that come after
+   the ones it validates. Every loop (nested CV, tuning, threshold) therefore uses time-ordered yearly folds: each of
+   the last 5 years is validated on a model trained on the years before it.
+   - **90-day gap:** the target looks 90 days ahead, so a training purchase less than 90 days before a validation year
+     has a label that depends on purchases inside that year. Those rows are left out of that fold's training part.
+   - **Sliding 6-year window:** each fold, and the final model, trains only on the 6 most recent years. In notebook 02
+     (sections 5-6) it gave the best mean F1 for both the random forest and gradient boosting, by a small margin over
+     using every year. Older years also behave differently: the return rate per prior-purchase count falls 10-20
+     points in later years (`docs/binning_decisions.md`).
+3. **Feature engineering** (`notebooks/03_feature_engineering.ipynb`, `src/features.py`). Ratios, trends and calendar
+   features computed from each row's own columns, and bins (`docs/binning_decisions.md`). Five raw columns
+   (`days_since_previous_purchase`, `prior_mean_gap_days`, `purchase_count_90d/180d/365d`) reach the model only
+   through their bins. The calendar features use the season, which repeats every year, not absolute time like the
+   dropped `document_series`.
+4. **Feature selection** (`notebooks/04_feature_selection.ipynb`, `src/selection.py`). A vote of three methods (random
+   forest importance, mutual information, L1), refitted inside every fold; how many votes a column needs is tuned with
+   the model. `random_noise` stays in as a check: a selector that keeps it is suspect.
+5. **Tuning and decision threshold** (`src/tuning.py`). Optuna searches the model and selector settings inside nested
+   CV, so the reported scores are not the ones the search chose; the decision threshold is the F1-best cut on the
+   inner folds.
+
+## Cleaning and preprocessing
+The data is prepared in two stages, and which stage a step belongs to matters:
+
+- **Cleaning** (`src/cleaning.py`, settings under `cleaning`): fixed rules that look at one row at a time and learn
+  nothing from the data. They run once, before CV, and the same code runs on train, test and client input.
+- **Preprocessing** (`src/preprocessing.py`, settings under `preprocessing`): everything that learns from the data
+  (transform, imputer, scaler, encoder). It lives inside the Pipeline, so it is fitted again on the training rows of
+  each CV fold and saved in `models/<task>.joblib`.
+
+The reason for each rule is in `notebooks/01_eda.ipynb`; the section numbers are given in brackets below.
+The longer reasoning behind each decision is in `docs/eda_decisions.md`, which uses the same section numbers.
+
+### What cleaning does, in order
+1. **Types:** the purchase date becomes a date, and count columns become float in every file.
+2. **Placeholders:** the impossible value `1e9` becomes NaN (EDA 3.3).
+3. **Invalid values** (`validity_rules`): values outside their possible range become NaN, e.g. the `-4` code in the
+   day columns, or `spend_365d` below 0 or above `prior_total_spend` (EDA 4.1-4.2).
+4. **Exact recovery** (`recover_gap_identity`): `days_since_previous_purchase` and `prior_mean_gap_days` are filled
+   from each other, tenure and the prior purchase count, wherever the row has those values. Rows that don't keep
+   their gap for the imputer (EDA 9.1).
+5. **Structural zeros** (`structural_zeros`): history values that can't exist yet but mean 0 (no earlier spend, no
+   spread with one value) are filled with 0 (EDA 6.1).
+
+Training only (`src/train.py`): duplicates and the 65 rows with no feature values are dropped. Data to predict never
+loses a row.
+
+### Preprocessing settings by model type
+| Setting | Tree models (random forest, XGBoost, LightGBM, HistGradientBoosting) | Other models (logistic/linear regression, KNN, SVM, neural networks) |
+|---|---|---|
+| `structural_gaps` | `keep_nan` | `constant_with_flags` |
+| `numeric_transform` | `none` | `yeo_johnson` |
+| `numeric_imputer` | `none` | `iterative` |
+| `scaler` | `none` | `standard` |
+| `categorical_imputer` | `most_frequent` | `most_frequent` |
+
+`config.yaml` uses `constant_with_flags` and the `iterative` imputer, which work for every model. Tree models that handle NaN can also use `keep_nan` with `numeric_imputer: none` (see below). Linear models also need these two keys, in an override in `configs/`:
+
+```yaml
+preprocessing:
+  numeric_transform: "yeo_johnson"
+  scaler: "standard"
+```
+
+- `keep_nan` needs `numeric_imputer: none`, and the pipeline raises an error otherwise: an imputer would also fill
+  the gaps of first purchases, giving them a history they don't have. It works with `selection.type: vote` (its
+  mutual-information and L1 voters vote on a median-filled copy; the model still gets the NaN) or `passthrough`,
+  not with `rfe`, whose linear model can't take NaN (the pipeline raises an error).
+- `constant_with_flags`: values that can't exist yet get `-1`, plus the flags `is_first_purchase` and `no_prior_gap`
+  (EDA 6.1). The columns are listed in `structural_gap_min_prior` with the fewest prior purchases they need:
+  `prior_std_gap_days` and the engineered ratios that need history (`recency_ratio` needs 2 prior purchases,
+  `spend_per_tenure_day` and `order_vs_usual` need 1). Only columns that reach the model are filled: one used only
+  through its bin (`days_since_previous_purchase`, `prior_mean_gap_days`) keeps its NaN, which becomes the bin's
+  missing group.
+- `yeo_johnson`: transforms the 16 skewed columns listed in `transform_columns`, chosen in EDA 7.4 (skewness above 1,
+  and the transform brings it within -1 to 1). Each column gets its own strength (lambda), fitted on each fold. It
+  runs before the imputer, so the gaps are filled on the transformed scale. If a column leaves `features.numeric`,
+  remove it from `transform_columns` too (the pipeline names it in an error).
+- `iterative`: predicts each remaining gap from all the other numeric columns. In EDA 9.2 it guessed hidden values
+  with 21-46% of the median's error (KNN was worse than the median). It is seeded with `seed`.
+- Categorical gaps get the most frequent level (EDA 9.3). Levels never seen in training, such as the commercial
+  zones that only appear in test, are ignored by the encoder.
+- No `_was_missing` flags: a gap does not change the return rate (EDA 6.4).
+
+### Columns left out
+- `Total Liquido`, `Total a Pagar` and `prior_mean_purchase_value`: exact combinations of other columns (EDA 4.1-4.2).
+- `document_series`: it records when a purchase was made (Series 2 since 2022) and has the same return rate in
+  every series (EDA 7.3).
+- `clientes.csv`: no column is joined (`data.clientes_columns: []`). The table holds identifiers and an empty
+  column, and no candidate gives a gain outside the noise in time-ordered CV (EDA 10).
+
+## Regression
+The regressor predicts `spend_next_90d` for customers who return. It trains only on rows that returned and have a
+known spend, and it leaves out purchases from the last `data.regression_drop_last_days` (90) days of `train.csv`,
+because their spend windows run past the end of the data (`notebooks/05_end_of_data_check.ipynb`). Classification
+keeps those rows. Its scores (RMSE, MAE, R²) are computed in euros, on customers who actually returned.
+
+- `models.regression.type`: `dummy` (mean baseline), `ridge`, `random_forest`, `gradient_boosting`,
+  `hist_gradient_boosting`, `xgboost`, `lightgbm`.
+- `task_overrides.regression`: settings for the regressor only (`features`, `preprocessing`, `selection`, `cv`),
+  merged on top of the config like the files in `configs/`. For example, ridge needs scaled inputs while the
+  classifier does not: `task_overrides: {regression: {preprocessing: {scaler: "standard"}}}`.
+
+Printed scores show RMSE and MAE as positive numbers. The run records, the scoreboard and `compare` keep
+scikit-learn's names and signs (`neg_root_mean_squared_error` = −RMSE), so higher is always better.
+
 ## Choosing features
 Raw columns are switched on or off in the `features.numeric` and `features.categorical` lists of `config.yaml`.
 Engineered features live in `src/features.py`. To add one:
