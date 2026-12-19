@@ -69,14 +69,41 @@ Known weakness, shared by every regressor in the sweep: predictions are pulled t
 too much for the lowest spenders (about +1,000 € in the bottom decile) and too little for the highest (about
 -3,700 € in the top decile). `predict_both` clips predictions at 0 €, since a linear model can predict below it.
 
+### Yeo-Johnson check
+
+Since the chosen regressor is linear, we swept every regressor again with Yeo-Johnson on the skewed columns
+(`task_overrides.regression.preprocessing.numeric_transform: "yeo_johnson"`, same folds). It did not help:
+
+| Model | RMSE without | RMSE with Yeo-Johnson | Change |
+|---|---|---|---|
+| **Lasso** | **2,034** | 2,156 | +122 € |
+| Ridge | 2,040 | 2,135 | +95 € |
+| Elastic net | 2,047 | 2,141 | +94 € |
+| XGBoost | 2,053 | 2,061 | +8 € |
+| Gradient boosting | 2,060 | 2,089 | +29 € |
+| CatBoost | 2,074 | 2,087 | +13 € |
+| LightGBM | 2,092 | 2,058 | -34 € |
+
+- Lasso without the transform is better by 122 ± 127 € and in 4 of 5 years, including the 3 most recent. A likely
+  reason: next-90-day spend grows roughly in proportion to past spend in euros, and the transform puts the spend
+  columns on a log-like scale, where that relation is no longer a straight line.
+- No transformed model beats the Lasso above. The closest, XGBoost, wins 4 of 5 years by 8-98 € but loses 2023 by
+  335 €, so its mean is worse (27 ± 176 €); stability (RMSE std 283 against 387 €), the train-validation gap (214
+  against 524 €) and simplicity all favour Lasso.
+
+The final regressor keeps `numeric_transform: "none"`.
+
 ## Runs
 
-| Task | Model | Run (`results/runs/`) |
-|---|---|---|
-| Classification | CatBoost | `2026-12-19T02-14-41` |
-| Classification | Random forest (runner-up) | `2026-12-19T01-59-02` |
-| Regression | Lasso | `2026-12-19T02-15-34` |
-| Regression | Ridge (runner-up) | `2026-12-19T02-15-08` |
+| Task | Model | Sweep run (`results/runs/`) | Final model run |
+|---|---|---|---|
+| Classification | CatBoost | `2026-12-19T18-41-57` | `2026-12-19T18-56-08` |
+| Classification | Random forest (runner-up) | `2026-12-19T18-26-38` | |
+| Regression | Lasso | `2026-12-19T18-42-50` | `2026-12-19T18-57-02` |
+| Regression | Ridge (runner-up) | `2026-12-19T18-42-24` | |
+
+Training is deterministic (one `seed`): each final model reproduces its sweep run exactly (same scores, params and
+threshold). `results/` is not in the repository; `python main.py sweep` recreates the runs, under new timestamps.
 
 The final models are trained with `models.classification.type: "catboost"` and `models.regression.type: "lasso"`:
 

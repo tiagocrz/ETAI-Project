@@ -588,7 +588,8 @@ is.
   purchases, who has the largest counts by construction. These rows pass every rule between columns (11.3).
 
 Nothing is removed or capped. Trees only use the order of the values, so a cap would only merge the tail into one
-value. Linear models get Yeo-Johnson (7.4), which already pulls the tails in. The tail of the spend target (2.5) is for
+value. For the linear regressor, pulling the tails in with Yeo-Johnson (7.4) was tested at the modelling stage and made
+Lasso worse (`docs/final_model_decision.md`), so the tails stay as they are. The tail of the spend target (2.5) is for
 the regression stage.
 
 ### 11.3 Anomalous combinations
@@ -671,7 +672,8 @@ Do unusual purchases return differently? The target is used only to judge the sc
 
 - No row is removed, not even from training only: the extreme and unusual rows are real purchases, test holds the
   same kind, and every test row needs a prediction.
-- No column is capped: trees only use the order, and linear models get Yeo-Johnson.
+- No column is capped: trees only use the order, and for the linear regressor Yeo-Johnson was tested and made Lasso
+  worse (`docs/final_model_decision.md`).
 - No anomaly score is added as a feature: LOF's carries almost no signal, and part of Isolation Forest's is first
   purchases, already a feature. It can still be measured in CV at the modelling stage, which needs an anomaly step in
   the Pipeline after preprocessing and before selection.

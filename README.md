@@ -136,8 +136,9 @@ Nothing is removed, capped or added (EDA 11):
   two anomaly detectors (Isolation Forest, LOF) break no rule.
 - No row is dropped, not even from training: they are real purchases, test holds the same kind, and every test row
   needs a prediction.
-- No column is capped: tree models only use the order of the values, and linear models get `yeo_johnson`, which
-  pulls the long tails in.
+- No column is capped: tree models only use the order of the values. For the linear regressor, pulling the tails in
+  with `yeo_johnson` was tested and made Lasso worse (`docs/final_model_decision.md`), so the long tails stay as they
+  are.
 - No anomaly score is added as a feature: it barely relates to whether a customer returns, and what it does relate to
   (first purchases) is already a feature.
 - `Custo` stays as it is where it is 0 (7.5% of train rows: not recorded, or no cost) or above the net amount (0.6%,
