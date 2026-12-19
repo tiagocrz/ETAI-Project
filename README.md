@@ -36,8 +36,8 @@ The main decisions, in the order they were made, and where the evidence for each
 1. **Exploration and cleaning** (`notebooks/01_eda.ipynb`, reasons in `docs/eda_decisions.md`). Impossible values
    (the `1e9` code, the `-4` code, values above their upper bound) become NaN; the two gap columns are recovered
    exactly where the row allows it; columns that only repeat others and `document_series` are dropped; the remaining
-   gaps are random (MCAR) and are imputed inside the Pipeline; no `clientes.csv` column is joined. Details in
-   "Cleaning and preprocessing" below.
+   gaps are random (MCAR) and are imputed inside the Pipeline; no `clientes.csv` column is joined; extreme and unusual
+   purchases are real and stay as they are. Details in "Cleaning and preprocessing" below.
 2. **Validation** (`notebooks/02_splitting-and-evaluation.ipynb`, `src/splitting.py`). We started with
    customer-grouped CV (`StratifiedGroupKFold`), since customers repeat across rows. But `test.csv` holds purchases made
    after all of `train.csv` (EDA 2.2), and a grouped split mixes the years, so it trains on purchases that come after
@@ -56,7 +56,8 @@ The main decisions, in the order they were made, and where the evidence for each
    dropped `document_series`.
 4. **Feature selection** (`notebooks/04_feature_selection.ipynb`, `src/selection.py`). A vote of three methods (random
    forest importance, mutual information, L1), refitted inside every fold; how many votes a column needs is tuned with
-   the model. `random_noise` stays in as a check: a selector that keeps it is suspect.
+   the model. `random_noise` carries no information (EDA 7.5) and stays in as a check: a selector that keeps it is
+   suspect.
 5. **Tuning and decision threshold** (`src/tuning.py`). Optuna searches the model and selector settings inside nested
    CV, so the reported scores are not the ones the search chose; the decision threshold is the F1-best cut on the
    inner folds.
@@ -123,6 +124,21 @@ preprocessing:
 - Categorical gaps get the most frequent level (EDA 9.3). Levels never seen in training, such as the commercial
   zones that only appear in test, are ignored by the encoder.
 - No `_was_missing` flags: a gap does not change the return rate (EDA 6.4).
+
+### Outliers
+Nothing is removed, capped or added (EDA 11):
+
+- Impossible values are handled by the cleaning rules above, so every value left is a possible one. The extreme
+  values are spread over many customers or belong to the heaviest customers, and the most unusual purchases found by
+  two anomaly detectors (Isolation Forest, LOF) break no rule.
+- No row is dropped, not even from training: they are real purchases, test holds the same kind, and every test row
+  needs a prediction.
+- No column is capped: tree models only use the order of the values, and linear models get `yeo_johnson`, which
+  pulls the long tails in.
+- No anomaly score is added as a feature: it barely relates to whether a customer returns, and what it does relate to
+  (first purchases) is already a feature.
+- `Custo` stays as it is where it is 0 (7.5% of train rows: not recorded, or no cost) or above the net amount (0.6%,
+  a sale at a loss). Both are possible, and the 0 carries signal that an imputed cost would lose.
 
 ### Columns left out
 - `Total Liquido`, `Total a Pagar` and `prior_mean_purchase_value`: exact combinations of other columns (EDA 4.1-4.2).
