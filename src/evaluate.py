@@ -65,8 +65,9 @@ def nested_cross_validate(task: str, cfg: dict, X, y, groups, outer_cv, inner_cv
     Honest estimate of the whole "tune + fit" procedure. For every outer fold: tune on the outer-training
     rows (`tune_pipeline` with `inner_cv`), refit the best pipeline on them (for classification together
     with its decision threshold, tuned on the same inner folds), and score it on the outer-validation
-    rows, which took no part in the tuning. Adapted from the course helper, with groups. `outer_cv` and
-    `inner_cv` come from the same `cv.strategy`, so a time split stays time-ordered in both loops.
+    rows, which took no part in the tuning. Adapted from the course helper. `outer_cv` and `inner_cv` come
+    from the same `cv.strategy`, so both loops are time-ordered. `groups` only fills the out-of-fold
+    `customer_id` column; no splitter uses it.
 
     Returns (fold_scores, oof, folds_id): one row per outer fold (fold sizes, the time blocks for the
     time split, train and validation score of `tuning.metric[task]`, their gap, every validation metric, the
@@ -165,19 +166,15 @@ def compare_runs(cfg: dict, timestamp_a: str, timestamp_b: str, metric: str) -> 
     gap), that is printed, since it is often the point of the comparison.
     """
     a, b = load_run(cfg, timestamp_a), load_run(cfg, timestamp_b)
-    for run, stamp in ((a, timestamp_a), (b, timestamp_b)):
-        if run["cv_strategy"] != "time_series":
-            raise ValueError(f"Run {stamp} used cv.strategy {run['cv_strategy']}, which no longer exists: "
-                             "retrain it with the time split.")
-    if a.get("task") != b.get("task"):
-        raise ValueError(f"Run {timestamp_a} is {a.get('task')} and run {timestamp_b} is {b.get('task')}: "
+    if a["task"] != b["task"]:
+        raise ValueError(f"Run {timestamp_a} is {a['task']} and run {timestamp_b} is {b['task']}: "
                          "only runs of the same task can be compared.")
     if a["folds_id"] != b["folds_id"]:
         raise ValueError("The runs were validated on different folds (cv.n_splits or the cleaned data changed): "
                          "rerun one of them with the other's settings.")
     folds_a, folds_b = pd.DataFrame(a["folds"]), pd.DataFrame(b["folds"])
     if metric not in folds_a.columns or metric not in folds_b.columns:
-        available = [name for name in (a.get("cv_scores") or {}) if name in folds_b.columns]
+        available = [name for name in a["cv_scores"] if name in folds_b.columns]
         raise ValueError(f"Metric {metric} was not scored in both runs. Options: {available}")
     table = folds_a[["fold", "val_start", "val_end"]].copy()
     table["a"], table["b"] = folds_a[metric], folds_b[metric]
@@ -195,9 +192,9 @@ def compare_runs(cfg: dict, timestamp_a: str, timestamp_b: str, metric: str) -> 
 
 
 def training_text(run: dict) -> str:
-    """How a run built its training folds: window and gap (records saved before the window option: expanding)."""
-    gap = "gap" if run.get("time_gap") else "no gap"
-    return f"{describe_window(run.get('window_years'))}, {gap}"
+    """How a run built its training folds: window and gap."""
+    gap = "gap" if run["time_gap"] else "no gap"
+    return f"{describe_window(run['window_years'])}, {gap}"
 
 
 def save_run(task: str, cfg: dict, run: dict) -> Path:
@@ -219,8 +216,8 @@ def save_run(task: str, cfg: dict, run: dict) -> Path:
 def append_scoreboard(task: str, cfg: dict, run: dict, run_path: Path):
     """Appends one row per run to results_dir/runs_<task>.csv: when, which settings, and mean/std per metric."""
     row = {"timestamp": run["trained_at"], "config_hash": run["config_hash"], "model": run["model_type"],
-           "cv_strategy": run["cv_strategy"], "time_gap": "" if run["time_gap"] is None else str(run["time_gap"]),
-           "window_years": run.get("window_years") or "", "folds_id": run["folds_id"],
+           "cv_strategy": run["cv_strategy"], "time_gap": str(run["time_gap"]),
+           "window_years": run["window_years"] or "", "folds_id": run["folds_id"],
            "threshold": "" if run["threshold"] is None else run["threshold"], "run_file": run_path.name}
     for name, s in run["cv_scores"].items():
         row[f"{name}_mean"], row[f"{name}_std"] = s["mean"], s["std"]

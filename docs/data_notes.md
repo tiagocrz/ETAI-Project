@@ -126,7 +126,7 @@ Encoders must handle unseen levels, `commercial_zone` above all.
 |---|---|---:|---:|---|
 | `ID` | int | 0 | 6,534 | Row key. Not a feature. |
 | `customer_id` | int | 0 | 610 | Grouping variable and join key to `clientes` |
-| `random_noise` | float | 0.99 | 6,469 | Pearson r with the target is −0.012 and with spend is 0.002. Looks like pure noise. Keep it as a sanity check for feature selection. |
+| `random_noise` | float | 0.99 | 6,469 | Pearson r with the target is −0.012 and with spend is 0.002. Looks like pure noise. Used as a sanity check while feature selection was built; left out of the final feature set. |
 | `repeat_purchase_90d` | int | 0 | 2 | Classification target |
 | `spend_next_90d` | float | 47.58 | 3,355 | Regression target. **Never a feature.** |
 

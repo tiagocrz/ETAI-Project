@@ -36,10 +36,10 @@ def load_model(task: str, cfg: dict):
 
 def describe_model(meta: dict) -> str:
     """One line on a loaded model: type, when it was trained and how it was validated."""
-    gap_text = {True: ", with gap", False: ", no gap"}.get(meta.get("time_gap"), "")
-    threshold = meta.get("threshold")
-    return (f"{meta['task']} {meta.get('model_type')} trained {meta['trained_at']} "
-            f"(cv.strategy {meta.get('cv_strategy')}{gap_text}, {describe_window(meta.get('window_years'))}"
+    gap_text = ", with gap" if meta["time_gap"] else ", no gap"
+    threshold = meta["threshold"]                 # None for regression
+    return (f"{meta['task']} {meta['model_type']} trained {meta['trained_at']} "
+            f"(cv.strategy {meta['cv_strategy']}{gap_text}, {describe_window(meta['window_years'])}"
             + ("" if threshold is None else f", threshold {threshold:.3f}") + ")")
 
 

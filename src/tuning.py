@@ -58,7 +58,7 @@ def _suggest(trial, name: str, spec: dict):
 def tune_pipeline(task: str, cfg: dict, X, y, groups, cv, memory=None):
     """
     Optuna study over `cfg["tuning"]["search_spaces"][task][<model type>]`: `tuning.n_trials` trials, each
-    scored as the mean of `tuning.metric[task]` over `cv` (grouped by `groups`), with the sampler of `tuning.sampler`
+    scored as the mean of `tuning.metric[task]` over the time-ordered folds of `cv`, with the sampler of `tuning.sampler`
     seeded by `cfg["seed"]`. Only the search runs here; refitting is left to the caller, so nested CV and
     the final training refit on the rows they choose.
 
@@ -110,7 +110,7 @@ _THRESHOLDS = {
 def fit_with_threshold(pipeline, cfg: dict, X, y, groups, cv):
     """
     Wraps a classification pipeline with the decision threshold of `cfg["threshold"]["method"]` and fits it:
-      - tuned: each grouped fold of `cv` fits the pipeline on its training part and scores the cuts on its
+      - tuned: each time-ordered fold of `cv` fits the pipeline on its training part and scores the cuts on its
         validation part, so the threshold is never chosen on rows the model was fitted on; the cut that
         maximizes `threshold.metric` is kept and the pipeline is refit on all rows given;
       - fixed: the cut is `threshold.value`.
@@ -120,7 +120,7 @@ def fit_with_threshold(pipeline, cfg: dict, X, y, groups, cv):
     method = cfg["threshold"]["method"]
     if method not in _THRESHOLDS:
         raise ValueError(f"Unknown threshold.method: {method}. Options: {list(_THRESHOLDS)}")
-    folds = list(cv.split(X, y, groups))  # precomputed, so the folds stay grouped by customer (or in date order)
+    folds = list(cv.split(X, y, groups))  # precomputed: the time-ordered folds of `cv` on these rows
     model = _THRESHOLDS[method](pipeline, cfg, folds).fit(X, y)
     threshold = model.best_threshold_ if method == "tuned" else model.threshold
     return model, float(threshold)

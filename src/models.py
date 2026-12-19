@@ -1,7 +1,8 @@
 """Model registry and the full Pipeline: features -> structural -> prep -> select -> model."""
-import importlib
 import inspect
 
+from catboost import CatBoostClassifier, CatBoostRegressor
+from lightgbm import LGBMClassifier, LGBMRegressor
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.dummy import DummyClassifier, DummyRegressor
 from sklearn.ensemble import (AdaBoostClassifier, GradientBoostingClassifier, GradientBoostingRegressor,
@@ -12,20 +13,11 @@ from sklearn.naive_bayes import GaussianNB
 from sklearn.pipeline import Pipeline
 from sklearn.svm import SVC, SVR
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
+from xgboost import XGBClassifier, XGBRegressor
 
 from src.features import build_feature_step
 from src.preprocessing import build_preprocessor, build_structural_step
 from src.selection import build_selector
-
-
-def _optional(module: str, class_name: str):
-    """
-    A model from an outside library (XGBoost, LightGBM, CatBoost), imported only when it is built, so the rest of
-    the pipeline runs without that library installed.
-    """
-    def build(**params):
-        return getattr(importlib.import_module(module), class_name)(**params)
-    return build
 
 
 def _svm(**params):
@@ -48,9 +40,9 @@ _MODELS = {
         "adaboost": AdaBoostClassifier,                            # boosted stumps by default
         "gradient_boosting": GradientBoostingClassifier,
         "hist_gradient_boosting": HistGradientBoostingClassifier,  # faster: bins features into histograms
-        "xgboost": _optional("xgboost", "XGBClassifier"),
-        "lightgbm": _optional("lightgbm", "LGBMClassifier"),
-        "catboost": _optional("catboost", "CatBoostClassifier"),
+        "xgboost": XGBClassifier,
+        "lightgbm": LGBMClassifier,
+        "catboost": CatBoostClassifier,
     },
     "regression": {
         "dummy": DummyRegressor,                                   # baseline: predicts the training mean
@@ -62,9 +54,9 @@ _MODELS = {
         "random_forest": RandomForestRegressor,
         "gradient_boosting": GradientBoostingRegressor,
         "hist_gradient_boosting": HistGradientBoostingRegressor,
-        "xgboost": _optional("xgboost", "XGBRegressor"),
-        "lightgbm": _optional("lightgbm", "LGBMRegressor"),
-        "catboost": _optional("catboost", "CatBoostRegressor"),
+        "xgboost": XGBRegressor,
+        "lightgbm": LGBMRegressor,
+        "catboost": CatBoostRegressor,
     },
 }
 

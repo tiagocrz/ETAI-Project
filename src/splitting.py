@@ -17,9 +17,10 @@ class TimeGapSplit:
     (0 = the most recent year), and TimeSeriesSplit runs over the sorted blocks with one block per
     validation fold: the last `n_splits` years are validated in turn, each trained on all older years
     or, with `window_years`, only on that many years right before it (sliding window).
-    With `gap_days` > 0, training rows dated less than `gap_days` before the first validation date are
-    dropped, like the gap between train.csv and test.csv (TimeSeriesSplit's own `gap` would count whole
-    years). Rows without a date are left out of every fold.
+    With `gap_days` > 0, training rows dated `gap_days` or fewer days before the first validation date are
+    dropped (a purchase exactly 90 days later still counts as a return), like the gap between train.csv and
+    test.csv (TimeSeriesSplit's own `gap` would count whole years). Rows without a date are left out of every
+    fold.
 
     The blocks are numbered once, on all training rows, and looked up by X's index, so on any subset (the
     outer-training part in nested CV) a year still covers the same dates, and the positions returned are
@@ -52,7 +53,7 @@ class TimeGapSplit:
         for train_years, val_years in year_folds:
             train_idx = np.flatnonzero(np.isin(blocks, years[train_years]))
             val_idx = np.flatnonzero(np.isin(blocks, years[val_years]))
-            train_idx = train_idx[dates[train_idx] <= dates[val_idx].min() - gap]
+            train_idx = train_idx[dates[train_idx] < dates[val_idx].min() - gap]  # strict: day 90 is in the label
             self._check_fold(train_idx, y, len(X))
             yield train_idx, val_idx
 

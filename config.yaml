@@ -87,7 +87,7 @@ features:
     #- "purchase_count_365d"
     - "spend_365d"
     # other
-    - "random_noise"                        # kept as a sanity check: should end up useless
+    #- "random_noise"                        # left out: no information (EDA 7.5); was a check for the selector
   # Left out (EDA 7.3): "document_series" records when the purchase was made, not anything about it: Series 2
   # since 2022, and the same return rate in every series.
   categorical: ["payment_type", "salesperson", "commercial_zone", "transport_method", "warehouse"]
@@ -222,7 +222,7 @@ models:
   classification:
     # dummy | logistic_regression | naive_bayes | svm | decision_tree | random_forest | adaboost | gradient_boosting
     # | hist_gradient_boosting | xgboost | lightgbm | catboost
-    type: "catboost"
+    type: "random_forest"
     # Fixed settings per model type that the search does not tune: only the entry of `type` is used. Tuned
     # params live in tuning.search_spaces, not here. Models without an entry use the library defaults; the seed
     # is set from `seed`.

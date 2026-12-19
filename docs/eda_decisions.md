@@ -18,8 +18,8 @@ never reaches the model, and no error tells you, so the data card makes sure not
 - `days_since_previous_purchase`, `prior_mean_gap_days` and `purchase_count_90d/180d/365d` reach the model only as
   their bins (`<column>_bin`, `docs/binning_decisions.md`). The EDA studies them as raw columns with the other 21
   numeric features, since the bins come later.
-- `random_noise` stays in as a sanity check for feature selection: anything ranked below it is suspicious. 7.5
-  confirms it carries no information.
+- `random_noise` carries no information (7.5). It served as a sanity check while feature selection was built
+  (anything ranked below it is suspicious) and is left out of the final feature set.
 - Dropped: `Total Liquido` and `Total a Pagar` (exact combinations of other amounts, 4.2),
   `prior_mean_purchase_value` (total / count, 4.1) and `document_series` (a time marker with no signal, 7.3). They
   stay in the data but are never features (`Total a Pagar` still feeds the engineered `order_vs_usual`).
@@ -702,8 +702,8 @@ What the EDA deliberately doesn't decide:
 - Regression target: the 229 returning customers with no `spend_next_90d` (2), and a transform for its long tail.
 - Structural gaps for tree models: `keep_nan` or `constant_with_flags` (6.1, 9.4), compared in CV.
 - Bins or raw columns: whether a bin replaces its raw column (`docs/binning_decisions.md`), compared in CV.
-- Feature selection: `random_noise` stays as a sanity check, so a selector that keeps it is suspect
-  (`notebooks/04_feature_selection.ipynb`).
+- Feature selection (`notebooks/04_feature_selection.ipynb`): `random_noise` served as its sanity check and is left
+  out of the final feature set.
 - A feature idea: years since the customer registered (10.4).
 - Anomaly score as a feature: not expected to help (11.3); measuring it needs an anomaly step in the Pipeline (11.4).
 - `Custo` = 0 for linear models: a 0/1 flag would keep the zeros apart from small costs (11.3). Trees don't need it.

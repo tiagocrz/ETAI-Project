@@ -49,8 +49,8 @@ The main decisions, in the order they were made, and where the evidence for each
    after all of `train.csv` (EDA 2.2), and a grouped split mixes the years, so it trains on purchases that come after
    the ones it validates. Every loop (nested CV, tuning, threshold) therefore uses time-ordered yearly folds: each of
    the last 5 years is validated on a model trained on the years before it.
-   - **90-day gap:** the target looks 90 days ahead, so a training purchase less than 90 days before a validation year
-     has a label that depends on purchases inside that year. Those rows are left out of that fold's training part.
+   - **90-day gap:** the target looks 90 days ahead, so a training purchase 90 days or fewer before a validation year
+     has a label that depends on purchases inside that year (a purchase exactly 90 days later still counts). Those rows are left out of that fold's training part.
    - **Sliding 6-year window:** each fold, and the final model, trains only on the 6 most recent years. In notebook 02
      (sections 5-6) it gave the best mean F1 for both the random forest and gradient boosting, by a small margin over
      using every year. Older years also behave differently: the return rate per prior-purchase count falls 10-20
@@ -62,8 +62,8 @@ The main decisions, in the order they were made, and where the evidence for each
    dropped `document_series`.
 4. **Feature selection** (`notebooks/04_feature_selection.ipynb`, `src/selection.py`). A vote of three methods (random
    forest importance, mutual information, L1), refitted inside every fold; how many votes a column needs is tuned with
-   the model. `random_noise` carries no information (EDA 7.5) and stays in as a check: a selector that keeps it is
-   suspect.
+   the model. `random_noise` carries no information (EDA 7.5): it served as a check while the selector was built, and is
+   left out of the final feature set.
 5. **Tuning and decision threshold** (`src/tuning.py`). Optuna searches the model and selector settings inside nested
    CV, so the reported scores are not the ones the search chose; the decision threshold is the F1-best cut on the
    inner folds.
