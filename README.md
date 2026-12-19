@@ -35,21 +35,6 @@ spend_next_90d`, only the rows predicted to return).
 Add `--config configs/dev.yaml` to any command for a fast smoke run (writes to `models/dev`, `results/dev`).
 Settings live in `config.yaml`; files in `configs/` only override the keys that differ.
 
-## Regression
-The regressor predicts `spend_next_90d` for customers who return. It trains only on rows that returned and have a
-known spend, and it leaves out purchases from the last `data.regression_drop_last_days` (90) days of `train.csv`,
-because their spend windows run past the end of the data (`notebooks/05_end_of_data_check.ipynb`). Classification
-keeps those rows. Its scores (RMSE, MAE, R²) are computed in euros, on customers who actually returned.
-
-- `models.regression.type`: `dummy` (mean baseline), `ridge`, `random_forest`, `gradient_boosting`,
-  `hist_gradient_boosting`, `xgboost`, `lightgbm`.
-- `task_overrides.regression`: settings for the regressor only (`features`, `preprocessing`, `selection`, `cv`),
-  merged on top of the config like the files in `configs/`. For example, ridge needs scaled inputs while the
-  classifier does not: `task_overrides: {regression: {preprocessing: {scaler: "standard"}}}`.
-
-Printed scores show RMSE and MAE as positive numbers. The run records, the scoreboard and `compare` keep
-scikit-learn's names and signs (`neg_root_mean_squared_error` = −RMSE), so higher is always better.
-
 ## How we got here
 The main decisions, in the order they were made, and where the evidence for each one is.
 
