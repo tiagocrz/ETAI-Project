@@ -15,6 +15,8 @@ def clean(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     out = fix_types(df, cfg)
     out = blank_placeholders(out, rules["placeholder_values"])
     flag_invalid_values(out, rules["validity_rules"], rules["validity_tolerance"])
+    if rules["recover_gap_identity"]:
+        out = recover_gap_identity(out)       # after blanking, so the -4 codes are recovered too
     return fill_structural_zeros(out, rules["structural_zeros"])
 
 
@@ -66,6 +68,32 @@ def flag_invalid_values(df: pd.DataFrame, rules: dict, tol: float = 0.0) -> pd.D
     return pd.DataFrame(report_rows)
 
 
+def recover_gap_identity(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Fills gaps in `days_since_previous_purchase` and `prior_mean_gap_days` with their exact value where the
+    row allows it (EDA 9.1). Both follow from tenure and the prior purchase count, in every row where all
+    are present:
+      - one prior purchase: it is also the first one, so days since the previous purchase = tenure;
+      - n >= 2 prior purchases: mean gap = (tenure - days since previous purchase) / (n - 1).
+    Only NaN values are touched. A row missing a value the formula needs keeps its NaN, for the imputer.
+    """
+    needed = ["days_since_previous_purchase", "prior_mean_gap_days", "customer_tenure_days", "prior_purchase_count"]
+    if not all(col in df.columns for col in needed):
+        return df
+    out = df.copy()
+    days, gap = out["days_since_previous_purchase"], out["prior_mean_gap_days"]
+    tenure, count = out["customer_tenure_days"], out["prior_purchase_count"]
+    # Masks from the original values: each fill uses only values that were already there.
+    days_from_tenure = days.isna() & (count == 1) & tenure.notna()
+    days_from_gap = days.isna() & (count >= 2) & tenure.notna() & gap.notna()
+    gap_from_days = gap.isna() & (count >= 2) & tenure.notna() & days.notna()
+    out.loc[days_from_tenure, "days_since_previous_purchase"] = tenure[days_from_tenure]
+    out.loc[days_from_gap, "days_since_previous_purchase"] = (
+        tenure - gap * (count - 1))[days_from_gap].round()          # whole days, as in the raw data
+    out.loc[gap_from_days, "prior_mean_gap_days"] = ((tenure - days) / (count - 1))[gap_from_days]
+    return out
+
+
 def fill_structural_zeros(df: pd.DataFrame, structural_zeros: dict) -> pd.DataFrame:
     """
     History values that don't exist yet, where 0 is their true meaning (EDA 6.1): with no earlier
@@ -73,6 +101,8 @@ def fill_structural_zeros(df: pd.DataFrame, structural_zeros: dict) -> pd.DataFr
     [lowest, highest] prior purchase count where it is filled. Only NaN values are touched.
     """
     out = df.copy()
+    if "prior_purchase_count" not in out.columns:
+        return out
     count = out["prior_purchase_count"]
     for col, (lowest, highest) in structural_zeros.items():
         if col in out.columns:

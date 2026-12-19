@@ -13,11 +13,14 @@ Grading (out of 20): classification 5 · regression 4 · EDA & cleaning 3 · cod
 
 ## Status
 <!-- Keep this current: what exists, what is a stub, what was decided. -->
-- [ ] Skeleton (`main.py`, `src/`, `config.yaml`): not built yet
-- [ ] EDA + cleaning decisions table
-- [ ] Classification: baseline → ≥5 models → feature selection → tuning
-- [ ] Regression: ≥4 models
-- [ ] Batch prediction + client interface
+- [x] Skeleton (`main.py`, `src/`, `config.yaml`)
+- [x] EDA + cleaning decisions table (verdict table at the end of `notebooks/01_eda.ipynb`; cleaning and
+  preprocessing documented in the README)
+- [x] Classification: baseline → ≥5 models → feature selection → tuning (sweep of 11 models; final: random forest,
+  `docs/final_model_decision.md`)
+- [x] Regression: ≥4 models (sweep of 11 models; final: Lasso)
+- [x] Batch prediction (`python main.py predict`)
+- [ ] Client interface (`src/client.py` is a stub; no `client` command in `main.py` yet)
 - [ ] Explainability (SHAP/LIME) + extra section
 
 ## Data (`data/raw/`)
@@ -34,21 +37,22 @@ Grading (out of 20): classification 5 · regression 4 · EDA & cleaning 3 · cod
 - The whole pipeline must run **from the terminal without editing code**, on Mac and Windows, from a fresh clone. Any choice that can change goes in `config.yaml`.
 - Predicting never retrains: `train` saves models, `predict` and `client` only load them.
 
-## Commands (target interface)
+## Commands
 ```bash
-python main.py train --task classification   [--config configs/dev.yaml]
+python main.py train --task classification   [--config configs/dev.yaml]   # nested CV, then tune, refit, save
 python main.py train --task regression
-python main.py evaluate --task classification   # CV / nested CV / model comparison → results/
 python main.py predict                          # → Kaggle CSV + regression CSV
-python main.py client --input purchase.json     # one purchase → P(return), decision, expected spend
+python main.py sweep [--task classification|regression|both] [--models svm catboost]   # train every sweep model
+python main.py compare --runs <timestamp_a> <timestamp_b> [--metric f1]                # two runs, year by year
+python main.py client --input purchase.json     # NOT BUILT YET: one purchase → P(return), decision, expected spend
 ```
-Run the full dev flow `train → predict → client` with `--config configs/dev.yaml` before every merge.
+Run the full dev flow `train → predict` (and `client`, once built) with `--config configs/dev.yaml` before every merge.
 
 ## Config
 - `config.yaml` is the **single source of truth**: it holds every setting and produces the final models and the Kaggle submission.
 - Files in `configs/` are **overrides**. They contain only the keys that differ, and are deep-merged on top of `config.yaml` by `load_config()` in `main.py`. Never make full copies of the config.
   - `configs/dev.yaml`: fast smoke run (e.g. `cv.n_splits: 2`, `tuning.n_trials: 5`).
-  - `configs/exp_*.yaml`: one experiment each (e.g. `cv: {strategy: time_split}`).
+  - `configs/exp_*.yaml`: one experiment each (e.g. `cv: {window_years: null}`).
 - Merge semantics: nested dicts merge key by key. **Lists and scalar values replace** the base value; they are not appended.
 - Override configs must set their own `output.models_dir` / `output.results_dir` (e.g. `models/dev`, `results/dev`), so they never overwrite the final models or the main results log. `predict` and `client` read models from the merged config's `models_dir`.
 - The **merged** config is saved in `<task>_meta.json`, and its hash is logged in the results log, so every model can be traced to its exact settings.
@@ -59,13 +63,15 @@ main.py            CLI only: parses args, loads/merges config, calls src/. No lo
 config.yaml        Every changeable choice. Overrides go in configs/.
 src/data.py        load data, join clientes, split X / y / groups
 src/cleaning.py    stateless, row-preserving rules from the EDA; drop duplicates on TRAIN only
-src/features.py    FeatureEngineer (sklearn transformer)
+src/features.py    _FEATURES + FeatureEngineer: adds features.engineered and features.binning (<feature>_bin), keeps only configured columns
 src/preprocessing.py  build_preprocessor: impute / encode / scale
 src/selection.py   _SELECTORS + build_selector
 src/models.py      _MODELS["classification"|"regression"] + build_pipeline(task, cfg)
 src/splitting.py   _SPLITTERS: time_series (TimeGapSplit: TimeSeriesSplit over 12-month blocks, optional gap in days)
 src/evaluate.py    scorers, nested CV, run records, scoreboard, fold-by-fold run comparison (compare_runs)
 src/tuning.py      tune_pipeline (Optuna, sampler from config) + fit_with_threshold (F1 cut)
+src/train.py       train(): nested CV, final tuning and refit, saves the model, meta and run record
+src/sweep.py       sweep(): train() for every model of sweep.<task>, saved under models_dir/sweep/
 src/predict.py     predict_both(): the ONLY place where the two models are combined
 src/client.py      input parsing, new vs returning customer handling
 notebooks/         EDA + experiments: these import from src, never copy its code
@@ -98,7 +104,7 @@ The core comes from the course pipeline (`course_helpers.py`, weeks 3–8): `cle
 - Keep functions small, with docstrings that say *what* and *why*. Don't put theory explanations of class topics in code or docs.
 - Keep code simple and explainable. Every team member must be able to explain any line at the defense, and the code goes through plagiarism and AI-generation checks. Don't add techniques the team can't justify.
 - Use pinned versions in `requirements.txt`, and state the Python version in the README.
-- Clear notebook outputs before committing. Don't commit large generated files.
+- Don't commit large generated files.
 - Cite only peer-reviewed sources in the report and README. Never cite LLMs.
 
 ## Git workflow

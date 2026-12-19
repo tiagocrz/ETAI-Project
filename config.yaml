@@ -9,12 +9,27 @@ data:
   clientes_file: "clientes.csv"
   sample_submission_file: "sample_submission.csv"
   id_column: "ID"
-  group_column: "customer_id"               # customers repeat across rows: CV is grouped on this
+  group_column: "customer_id"               # customers repeat across rows (the time split ignores it: see cv)
   date_column: "purchase_date"
   targets:
     classification: "repeat_purchase_90d"
     regression: "spend_next_90d"            # never a feature
-  clientes_columns: ["commercial_region", "customer_since_year"]                      # columns joined from clientes.csv; empty = no join (TODO: pick in EDA)
+  # Columns joined from clientes.csv; empty = no join. None: the table holds identifiers, an empty column, and
+  # four candidates that repeat what we have or give no gain outside the noise in time-ordered CV (EDA 10).
+  clientes_columns: []
+  # Regression trains only on rows that returned and have a known spend, and drops the purchases this many days
+  # before the last date of train.csv: their spend windows run past the end of the data, so the spend is cut
+  # short (notebooks/05_end_of_data_check.ipynb), while their return labels are complete. Regression only;
+  # 0 = keep them.
+  regression_drop_last_days: 90
+
+# Per-task changes on top of this file, merged like the files in configs/ (only features, preprocessing,
+# selection and cv), e.g. regression: {preprocessing: {numeric_transform: "yeo_johnson"}} to transform the
+# regressor's inputs only (tested: it made Lasso worse, docs/final_model_decision.md). Saved in each model's meta,
+# so every model shows the settings it used.
+task_overrides:
+  classification: {}
+  regression: {}
 
 cleaning:
   # Counts are float in train only because of NaNs; cast to float everywhere so dtypes match.
@@ -27,13 +42,17 @@ cleaning:
     spend_365d: {min: 0, max: "prior_total_spend"}          # sign-flipped, or above all-time spend
     prior_max_purchase_value: {max: "prior_total_spend"}    # largest purchase above all purchases together
   validity_tolerance: 0.01                  # rounding allowed in the rules above (one cent)
+  # Exact fill of days_since_previous_purchase and prior_mean_gap_days from each other, tenure and the prior
+  # purchase count, where the row has what the formula needs (EDA 9.1). The gaps left go to the imputer.
+  recover_gap_identity: true
   structural_zeros:                         # column: [lowest, highest] prior purchase count where a gap means 0 (EDA 6.1)
     prior_min_purchase_value: [0, 0]        # no earlier purchase: no spend
     prior_max_purchase_value: [0, 0]
     prior_std_purchase_value: [0, 1]        # zero or one value: no spread
     prior_std_gap_days: [2, 2]              # one gap: no spread (with 0-1 purchases there is no gap: stays NaN)
 
-# X holds exactly these columns (plus any joined clientes columns). IDs, dates and targets never get in.
+# X holds exactly these columns (plus any joined clientes columns). IDs, dates and targets never get in
+# (the purchase date only as an input to the calendar features, dropped before the model).
 # Left out as redundant (EDA 4.1-4.2): "Total Liquido" and "Total a Pagar" are exact linear combinations of the
 # other amounts, and "prior_mean_purchase_value" is prior_total_spend / prior_purchase_count.
 features:
@@ -49,53 +68,138 @@ features:
     - "N_ Detalhes"
     - "invoice_count_current_purchase"
     # history
-    - "days_since_previous_purchase"
+    #- "days_since_previous_purchase"
     - "customer_tenure_days"
     - "prior_purchase_count"
     - "prior_total_spend"
     - "prior_std_purchase_value"
     - "prior_min_purchase_value"
     - "prior_max_purchase_value"
-    - "prior_mean_gap_days"
+    #- "prior_mean_gap_days"
     - "prior_std_gap_days"
     # rolling
     - "purchase_count_30d"
     - "spend_30d"
-    - "purchase_count_90d"
+    #- "purchase_count_90d"
     - "spend_90d"
-    - "purchase_count_180d"
+    #- "purchase_count_180d"
     - "spend_180d"
-    - "purchase_count_365d"
+    #- "purchase_count_365d"
     - "spend_365d"
     # other
-    - "random_noise"                        # kept as a sanity check: should end up useless
-  categorical: ["payment_type", "salesperson", "commercial_zone", "transport_method", "warehouse", "document_series"]
+    #- "random_noise"                        # left out: no information (EDA 7.5); was a check for the selector
+  # Left out (EDA 7.3): "document_series" records when the purchase was made, not anything about it: Series 2
+  # since 2022, and the same return rate in every series.
+  categorical: ["payment_type", "salesperson", "commercial_zone", "transport_method", "warehouse"]
+  # Engineered features, by name from _FEATURES in src/features.py (all numeric). The raw columns they read are
+  # loaded even when left out of `numeric` above, but only the features listed here reach the model.
+  # Comment a line out to leave that feature out.
+  engineered:
+    # rhythm
+    - "recency_ratio"
+    #- "gap_regularity"
+    # rates and trends
+    - "spend_per_tenure_day"
+    #- "spend_90d_momentum"
+    - "count_trend_90d"
+    # this purchase
+    - "order_vs_usual"
+    - "discount_share"
+    # calendar (read purchase_date)
+    - "month"
+    - "end_of_month"
+    - "window_has_august"
+    - "window_has_december"
+  # Binning (docs/binning_decisions.md): each feature listed adds a "<feature>_bin" column next to the original,
+  # one group per range, missing values in their own group. A feature can be a raw column (loaded even if left
+  # out of `numeric`) or an engineered one (computed even if left out of `engineered`). Comment a line out to
+  # leave that bin out.
+  binning:
+    # Business cuts, feature: [edges]. Each group runs from one edge (included) to the next; [15, 91, 366]
+    # gives < 15, 15-90, 91-365 and 366+.
+    fixed:
+      days_since_previous_purchase: [15, 91, 366]
+      prior_mean_gap_days: [15, 31, 91]
+      purchase_count_90d: [1, 2, 3, 5]
+      purchase_count_180d: [1, 2, 4, 8]
+      purchase_count_365d: [3, 6, 12, 24]
+    learned:                                # n_bins equal-sized groups, edges learned on each training fold
+      - "gap_regularity"
+      - "spend_90d_momentum"
+    n_bins: 6
+    # ordinal: one ordered number per bin (fine for trees). onehot: one 0/1 column per bin, needed by linear
+    # models to use non-monotonic shapes like the U-shape of spend_90d_momentum.
+    encode: "onehot"                       # ordinal | onehot
 
 preprocessing:
   # Structural gaps (EDA 6.1): history values that don't exist yet, e.g. days since the previous purchase on a
   # first purchase. keep_nan: left as NaN, for models that handle NaN (needs numeric_imputer: none).
   # constant_with_flags: filled with structural_fill_value, plus the flags is_first_purchase and no_prior_gap.
   structural_gaps: "constant_with_flags"    # keep_nan | constant_with_flags (keep_nan only for NaN-native models)
-  structural_gap_min_prior:                 # column: fewest prior purchases for the value to exist
-    days_since_previous_purchase: 1
-    prior_mean_gap_days: 2
+  # Column: fewest prior purchases for the value to exist. Only columns that reach the model are filled (in
+  # features.numeric or features.engineered); one used only through its bin keeps NaN, its bin's missing group.
+  structural_gap_min_prior:
+    days_since_previous_purchase: 1         # now only through its bin (features.binning)
+    prior_mean_gap_days: 2                  # now only through its bin (features.binning)
     prior_std_gap_days: 2                   # with exactly 2 it is 0, filled in cleaning
+    # engineered features built from those history values
+    recency_ratio: 2                        # needs prior_mean_gap_days
+    gap_regularity: 2                       # needs prior_mean_gap_days
+    spend_per_tenure_day: 1                 # tenure is 0 on a first purchase
+    order_vs_usual: 1                       # no usual order before the first purchase
   structural_fill_value: -1
-  numeric_imputer: "median"                 # none | median | mean (the ~3% MCAR gaps, EDA 6.3)
-  categorical_imputer: "most_frequent"
+  # Skewed columns (EDA 7.4): for models that use coefficients or distances. Trees only use the order of the
+  # values, so they keep "none". Yeo-Johnson picks one lambda per column, fitted on each fold's training rows.
+  numeric_transform: "none"                 # none | yeo_johnson
+  transform_columns:                        # skewness > 1, and Yeo-Johnson brings it within [-1, 1] (EDA 7.4)
+    # Not listed: "Total Portes", "Total Desc_ Global", "invoice_count_current_purchase" (no transform fixes
+    # them), "customer_tenure_days", "random_noise" (already about symmetric).
+    # Commented out: not in features.numeric (binned instead), and every column here must be a feature.
+    - "Total Bruto"
+    - "Total Imp_"
+    - "Total Desc_ Linha"
+    - "Custo"
+    - "N_ Detalhes"
+    #- "days_since_previous_purchase"
+    - "prior_purchase_count"
+    - "prior_total_spend"
+    - "prior_std_purchase_value"
+    - "prior_min_purchase_value"
+    - "prior_max_purchase_value"
+    #- "prior_mean_gap_days"
+    - "prior_std_gap_days"
+    - "purchase_count_30d"
+    - "spend_30d"
+    #- "purchase_count_90d"
+    - "spend_90d"
+    #- "purchase_count_180d"
+    - "spend_180d"
+    #- "purchase_count_365d"
+    - "spend_365d"
+  # The ~3% MCAR gaps and the values blanked in cleaning (EDA 9). none: leaves NaN, only for NaN-native models.
+  # iterative: EDA 9.2, 21-46% of the median's error (KNN was worse).
+  numeric_imputer: "iterative"              # none | iterative | median | mean
+  categorical_imputer: "most_frequent"      # every model (EDA 9.3)
   encoder: "onehot"                         # onehot | ordinal
-  scaler: "none"                            # none | standard | minmax | robust
+  scaler: "standard"                            # none | standard | minmax | robust
 
 selection:
-  type: "passthrough"
+  type: "vote"                              # passthrough (no selection) | vote | rfe
+  params: {min_votes: 2}                    # vote: columns chosen by >= min_votes of the 3 models (random forest, mutual information, L1)
+  # Tuned together with the model; keyed by selector type (shared by both tasks: the selector's params mean
+  # the same for either)
+  search_spaces:
+    vote:
+      min_votes: {type: int, low: 1, high: 3}
 
 # No locked holdout: nested CV gives the honest estimate, so every labelled row is used.
 cv:
   # Picks the splitter for every loop (nested CV outer + inner, threshold tuning, final search); the training
   # flow is the same: nested CV with tuning and threshold tuning, then tune on all rows, refit and save.
-  # time_series: expanding yearly folds; 12-month blocks counted back from the last training date, the last
-  #   n_splits blocks are validated in turn, each trained on all older years. Always time-ordered: test.csv
-  #   holds later purchases. `python main.py compare` shows two runs on the same folds year by year.
+  # time_series: yearly folds; 12-month blocks counted back from the last training date, the last n_splits
+  #   blocks are validated in turn, each trained on the window_years before it (or all older years). Always
+  #   time-ordered: test.csv holds later purchases. `python main.py compare` shows two runs on the same folds
+  #   year by year.
   strategy: "time_series"
   n_splits: 5                               # outer loop (time_series: the last 5 years are validated)
   inner_n_splits: 3                      # inner loop + threshold tuning; null = n_splits
@@ -109,51 +213,189 @@ cv:
                                             # only the W years before each validation year, and the final model
                                             # only on the last W years. Needs inner_n_splits <= W - 1 (the inner
                                             # loop splits those W years, so inner folds train on 1 to W-1 years)
-  metrics: ["roc_auc", "accuracy", "f1", "balanced_accuracy"]
+  metrics:                                  # scikit-learn scorer names, per task (error metrics are negated:
+                                            # higher is always better)
+    classification: ["roc_auc", "accuracy", "f1", "balanced_accuracy"]
+    regression: ["neg_root_mean_squared_error", "neg_mean_absolute_error", "r2"]  # the graded three
 
 models:
   classification:
-    type: "gradient_boosting"                   # random_forest | gradient_boosting | hist_gradient_boosting | logistic_regression | dummy
-    # Fixed params per model type: only the entry of `type` is used, and tuned params overwrite these.
+    # dummy | logistic_regression | naive_bayes | svm | decision_tree | random_forest | adaboost | gradient_boosting
+    # | hist_gradient_boosting | xgboost | lightgbm | catboost
+    type: "random_forest"
+    # Fixed settings per model type that the search does not tune: only the entry of `type` is used. Tuned
+    # params live in tuning.search_spaces, not here. Models without an entry use the library defaults; the seed
+    # is set from `seed`.
     params:
-      random_forest: {random_state: 42}
-      gradient_boosting: {n_estimators: 300, learning_rate: 0.05, max_depth: 3}
       # early_stopping off: a fixed number of trees, chosen by the search (sklearn's "auto" would switch it on
       # only above 10,000 rows, and would hold out part of each training fold)
-      hist_gradient_boosting: {max_iter: 300, learning_rate: 0.05, early_stopping: false}
+      hist_gradient_boosting: {early_stopping: false}
+      # liblinear: fast, and fits both penalties below (saga also mixes them, but took up to 30 s per fit here)
+      logistic_regression: {solver: "liblinear", max_iter: 1000}
+      xgboost: {n_jobs: 1}                  # n_jobs 1: the CV already runs in parallel
+      # subsample_freq 1: LightGBM ignores `subsample` (tuned) unless rows are re-sampled every k trees
+      lightgbm: {subsample_freq: 1, n_jobs: 1, verbose: -1}
+      # allow_writing_files off: no catboost_info/ folder of training logs in the repo
+      catboost: {thread_count: 1, verbose: 0, allow_writing_files: false}
   regression:
-    type: null                              # TODO: regression models
+    # dummy | ridge | lasso | elastic_net | svr | decision_tree | random_forest | gradient_boosting
+    # | hist_gradient_boosting | xgboost | lightgbm | catboost
+    type: "lasso"
+    params:
+      # loss "gamma" (or "poisson") would fit a positive, skewed target like spend, still predicting in euros
+      hist_gradient_boosting: {early_stopping: false}
+      lasso: {max_iter: 10000}              # the default 1000 iterations can stop before converging
+      elastic_net: {max_iter: 10000}
+      xgboost: {n_jobs: 1}
+      lightgbm: {subsample_freq: 1, n_jobs: 1, verbose: -1}
+      catboost: {thread_count: 1, verbose: 0, allow_writing_files: false}
 
-# Tuning (src/tuning.py): an Optuna study, sampler picked below. Search spaces are keyed by model type;
-# params go to the "model" step. Used by both cv strategies (inner loop and final search).
+# `python main.py sweep` (src/sweep.py): trains every model listed, one after the other, exactly as
+# `python main.py train` would with that `models.<task>.type`. Each model is saved under
+# <models_dir>/sweep/<task>/<model>/ (the final models in models_dir are left alone), and each run is added to
+# the scoreboard (results/runs_<task>.csv), which notebooks/07_model_comparison.ipynb reads.
+sweep:
+  classification: ["logistic_regression", "naive_bayes", "svm", "decision_tree", "random_forest", "adaboost",
+                   "gradient_boosting", "hist_gradient_boosting", "xgboost", "lightgbm", "catboost"]
+  regression: ["ridge", "lasso", "elastic_net", "svr", "decision_tree", "random_forest", "gradient_boosting",
+               "hist_gradient_boosting", "xgboost", "lightgbm", "catboost"]
+
+# Tuning (src/tuning.py): an Optuna study, sampler picked below. Metric and search spaces are keyed by task,
+# then (search spaces) by model type, because the same model name (e.g. random_forest) takes different params
+# per task. Params go to the "model" step. Used in the inner loop of nested CV and the final search.
 tuning:
   enabled: true
   n_trials: 40                              # Optuna trials per search
-  metric: "roc_auc"                         # either roc_auc or balanced_accuracy
+  metric:                                   # what the search maximizes, per task
+    classification: "roc_auc"               # either roc_auc or balanced_accuracy
+    regression: "neg_root_mean_squared_error"  # RMSE (negated); R2 ranks params the same way on a fold
   sampler: "tpe"                            # tpe | random | grid (grid: small search spaces only)
   search_spaces:
-    random_forest:
-      n_estimators: {type: int, low: 100, high: 500}
-      max_depth: {type: int, low: 2, high: 20}
-      min_samples_leaf: {type: int, low: 1, high: 50}       # larger = smoother leaves, less overfitting
-      min_samples_split: {type: int, low: 2, high: 50}
-      max_features: {type: categorical, choices: ["sqrt", "log2", 0.3, 0.5]}  # features tried per split
-      class_weight: {type: categorical, choices: [null, "balanced"]}
-    gradient_boosting:
-      n_estimators: {type: int, low: 100, high: 800}
-      learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
-      max_depth: {type: int, low: 2, high: 6}
-      min_samples_leaf: {type: int, low: 1, high: 70}       # larger = smoother leaves, less overfitting
-      subsample: {type: float, low: 0.5, high: 1.0}         # rows sampled per tree (< 1: stochastic boosting)
-      max_features: {type: categorical, choices: [null, "sqrt", 0.5]}  # features tried per split; null = all
-    hist_gradient_boosting:
-      max_iter: {type: int, low: 100, high: 800}            # number of trees
-      learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
-      max_leaf_nodes: {type: int, low: 8, high: 64}         # tree size (grows leaf-wise, not by depth)
-      min_samples_leaf: {type: int, low: 10, high: 100}     # larger = smoother leaves, less overfitting
-      l2_regularization: {type: float, low: 0.001, high: 10.0, log: true}  # penalty on leaf values
-      max_features: {type: float, low: 0.5, high: 1.0}      # share of features tried per split
-      class_weight: {type: categorical, choices: [null, "balanced"]}
+    classification:
+      random_forest:
+        n_estimators: {type: int, low: 100, high: 500}
+        max_depth: {type: int, low: 2, high: 20}
+        min_samples_leaf: {type: int, low: 1, high: 50}       # larger = smoother leaves, less overfitting
+        min_samples_split: {type: int, low: 2, high: 50}
+        max_features: {type: categorical, choices: ["sqrt", "log2", 0.3, 0.5]}  # features tried per split
+        class_weight: {type: categorical, choices: [null, "balanced"]}
+      gradient_boosting:
+        n_estimators: {type: int, low: 100, high: 800}
+        learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
+        max_depth: {type: int, low: 2, high: 6}
+        min_samples_leaf: {type: int, low: 1, high: 70}       # larger = smoother leaves, less overfitting
+        subsample: {type: float, low: 0.5, high: 1.0}         # rows sampled per tree (< 1: stochastic boosting)
+        max_features: {type: categorical, choices: [null, "sqrt", 0.5]}  # features tried per split; null = all
+      hist_gradient_boosting:
+        max_iter: {type: int, low: 100, high: 800}            # number of trees
+        learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
+        max_leaf_nodes: {type: int, low: 8, high: 64}         # tree size (grows leaf-wise, not by depth)
+        min_samples_leaf: {type: int, low: 10, high: 100}     # larger = smoother leaves, less overfitting
+        l2_regularization: {type: float, low: 0.001, high: 10.0, log: true}  # penalty on leaf values
+        max_features: {type: float, low: 0.5, high: 1.0}      # share of features tried per split
+        class_weight: {type: categorical, choices: [null, "balanced"]}
+      logistic_regression:
+        C: {type: float, low: 0.001, high: 10.0, log: true}  # inverse penalty strength: smaller = simpler model
+        l1_ratio: {type: categorical, choices: [0.0, 1.0]}    # 0: L2 (ridge), 1: L1 (lasso, sets useless columns to 0)
+        class_weight: {type: categorical, choices: [null, "balanced"]}
+      naive_bayes:
+        var_smoothing: {type: float, low: 1.0e-12, high: 1.0e-2, log: true}  # variance added to every feature
+      svm:                                  # estimator__: the SVC inside the calibration wrapper (src/models.py)
+        estimator__C: {type: float, low: 0.01, high: 100.0, log: true}  # inverse penalty: smaller = smoother boundary
+        estimator__gamma: {type: float, low: 1.0e-4, high: 1.0, log: true}  # RBF width: larger = wigglier boundary
+        estimator__class_weight: {type: categorical, choices: [null, "balanced"]}
+      decision_tree:
+        max_depth: {type: int, low: 2, high: 20}
+        min_samples_leaf: {type: int, low: 1, high: 100}      # larger = smoother leaves, less overfitting
+        min_samples_split: {type: int, low: 2, high: 100}
+        criterion: {type: categorical, choices: ["gini", "entropy"]}
+        class_weight: {type: categorical, choices: [null, "balanced"]}
+      adaboost:
+        n_estimators: {type: int, low: 50, high: 500}         # number of stumps
+        learning_rate: {type: float, low: 0.01, high: 2.0, log: true}  # weight of each stump
+      xgboost:
+        n_estimators: {type: int, low: 100, high: 800}
+        learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
+        max_depth: {type: int, low: 2, high: 8}
+        min_child_weight: {type: float, low: 1.0, high: 50.0, log: true}   # larger = smoother leaves
+        subsample: {type: float, low: 0.5, high: 1.0}                      # rows sampled per tree
+        colsample_bytree: {type: float, low: 0.5, high: 1.0}               # columns sampled per tree
+        reg_lambda: {type: float, low: 0.001, high: 10.0, log: true}       # L2 penalty on leaf values
+      lightgbm:
+        n_estimators: {type: int, low: 100, high: 800}
+        learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
+        num_leaves: {type: int, low: 8, high: 64}                          # tree size (grows leaf-wise)
+        min_child_samples: {type: int, low: 10, high: 100}                 # larger = smoother leaves
+        subsample: {type: float, low: 0.5, high: 1.0}
+        colsample_bytree: {type: float, low: 0.5, high: 1.0}
+        reg_lambda: {type: float, low: 0.001, high: 10.0, log: true}
+        class_weight: {type: categorical, choices: [null, "balanced"]}
+      catboost:
+        iterations: {type: int, low: 100, high: 800}                       # number of trees
+        learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
+        depth: {type: int, low: 3, high: 8}                                # symmetric trees: 2^depth leaves
+        l2_leaf_reg: {type: float, low: 1.0, high: 10.0, log: true}        # L2 penalty on leaf values
+        # "None" as text: CatBoost drops a real null from its params, and then cloning the model fails
+        auto_class_weights: {type: categorical, choices: ["None", "Balanced"]}
+    regression:                             # as for classification, without class_weight (no classes)
+      ridge:
+        alpha: {type: float, low: 0.01, high: 100.0, log: true}  # penalty strength: larger = simpler model
+      # Lasso, elastic net and SVR work on the spend in euros (mean ~1,900, sd ~2,600), so their ranges are
+      # on that scale
+      lasso:
+        alpha: {type: float, low: 0.1, high: 1000.0, log: true}  # penalty strength: larger = more coefficients at 0
+      elastic_net:
+        alpha: {type: float, low: 0.1, high: 1000.0, log: true}
+        l1_ratio: {type: float, low: 0.05, high: 1.0}          # share of L1 in the penalty: 1 = lasso, near 0 = ridge
+      svr:
+        C: {type: float, low: 10.0, high: 10000.0, log: true}  # inverse penalty strength, in euros
+        epsilon: {type: float, low: 1.0, high: 500.0, log: true}  # errors below this many euros cost nothing
+        gamma: {type: float, low: 1.0e-4, high: 1.0, log: true}
+      decision_tree:
+        max_depth: {type: int, low: 2, high: 20}
+        min_samples_leaf: {type: int, low: 1, high: 100}
+        min_samples_split: {type: int, low: 2, high: 100}
+      random_forest:
+        n_estimators: {type: int, low: 100, high: 500}
+        max_depth: {type: int, low: 2, high: 20}
+        min_samples_leaf: {type: int, low: 1, high: 50}
+        min_samples_split: {type: int, low: 2, high: 50}
+        max_features: {type: categorical, choices: [1.0, "sqrt", 0.3, 0.5]}  # 1.0 = all (regression default)
+      gradient_boosting:
+        n_estimators: {type: int, low: 100, high: 800}
+        learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
+        max_depth: {type: int, low: 2, high: 6}
+        min_samples_leaf: {type: int, low: 1, high: 70}
+        subsample: {type: float, low: 0.5, high: 1.0}
+        max_features: {type: categorical, choices: [null, "sqrt", 0.5]}
+      hist_gradient_boosting:
+        max_iter: {type: int, low: 100, high: 800}
+        learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
+        max_leaf_nodes: {type: int, low: 8, high: 64}
+        min_samples_leaf: {type: int, low: 10, high: 100}
+        l2_regularization: {type: float, low: 0.001, high: 10.0, log: true}
+        max_features: {type: float, low: 0.5, high: 1.0}
+      xgboost:
+        n_estimators: {type: int, low: 100, high: 800}
+        learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
+        max_depth: {type: int, low: 2, high: 8}
+        min_child_weight: {type: float, low: 1.0, high: 50.0, log: true}   # larger = smoother leaves
+        subsample: {type: float, low: 0.5, high: 1.0}                      # rows sampled per tree
+        colsample_bytree: {type: float, low: 0.5, high: 1.0}               # columns sampled per tree
+        reg_lambda: {type: float, low: 0.001, high: 10.0, log: true}       # L2 penalty on leaf values
+      lightgbm:
+        n_estimators: {type: int, low: 100, high: 800}
+        learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
+        num_leaves: {type: int, low: 8, high: 64}                          # tree size (grows leaf-wise)
+        min_child_samples: {type: int, low: 10, high: 100}                 # larger = smoother leaves
+        subsample: {type: float, low: 0.5, high: 1.0}
+        colsample_bytree: {type: float, low: 0.5, high: 1.0}
+        reg_lambda: {type: float, low: 0.001, high: 10.0, log: true}
+      catboost:
+        iterations: {type: int, low: 100, high: 800}
+        learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
+        depth: {type: int, low: 3, high: 8}
+        l2_leaf_reg: {type: float, low: 1.0, high: 10.0, log: true}
 
 threshold:
   method: "tuned"   # tuned: F1-best cut on the inner CV folds (TunedThresholdClassifierCV) | fixed: use `value`

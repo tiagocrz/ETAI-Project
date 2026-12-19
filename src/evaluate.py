@@ -6,7 +6,6 @@ import hashlib
 import json
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 from sklearn.metrics import fbeta_score, get_scorer, make_scorer
 from sklearn.model_selection import cross_validate
@@ -14,7 +13,7 @@ from sklearn.model_selection import cross_validate
 from src.data import ROOT
 from src.models import build_pipeline
 from src.splitting import describe_window
-from src.tuning import fit_with_threshold, tune_pipeline
+from src.tuning import fit_final, tune_pipeline
 
 
 def build_scorers(metrics: list) -> dict:
@@ -26,6 +25,17 @@ def build_scorers(metrics: list) -> dict:
         else:
             scorers[name] = get_scorer(name)
     return scorers
+
+
+def display_score(name: str, value: float):
+    """
+    (name, value) as printed: scikit-learn negates error metrics so that higher is always better
+    (neg_root_mean_squared_error = -RMSE); printed as the positive error ("root_mean_squared_error").
+    Records, fold tables and the scoreboard keep scikit-learn's sign.
+    """
+    if name.startswith("neg_"):
+        return name[len("neg_"):], -value
+    return name, value
 
 
 def summarize_folds(fold_scores: pd.DataFrame, metrics) -> dict:
@@ -50,49 +60,63 @@ def cross_validate_pipeline(pipeline, X, y, groups, cv, scorers: dict) -> dict:
     return summarize_folds(cross_validate_folds(pipeline, X, y, groups, cv, scorers), scorers)
 
 
-def nested_cross_validate(task: str, cfg: dict, X, y, groups, outer_cv, inner_cv, scorers: dict, dates):
+def nested_cross_validate(task: str, cfg: dict, X, y, groups, outer_cv, inner_cv, scorers: dict, dates, memory=None):
     """
     Honest estimate of the whole "tune + fit" procedure. For every outer fold: tune on the outer-training
     rows (`tune_pipeline` with `inner_cv`), refit the best pipeline on them (for classification together
     with its decision threshold, tuned on the same inner folds), and score it on the outer-validation
-    rows, which took no part in the tuning. Adapted from the course helper, with groups. `outer_cv` and
-    `inner_cv` come from the same `cv.strategy`, so a time split stays time-ordered in both loops.
+    rows, which took no part in the tuning. Adapted from the course helper. `outer_cv` and `inner_cv` come
+    from the same `cv.strategy`, so both loops are time-ordered. `groups` only fills the out-of-fold
+    `customer_id` column; no splitter uses it.
 
-    Returns (fold_scores, oof_pred, folds_id): one row per outer fold (fold sizes, the time blocks for the
-    time split, train and validation score of `tuning.metric`, their gap, every validation metric, the
-    inner best score, the threshold and the chosen params); the out-of-fold prediction for every row
-    (probability of class 1 for classification, NaN for rows no fold validates); and the fingerprint of
-    the outer folds (see `folds_fingerprint`).
+    Returns (fold_scores, oof, folds_id): one row per outer fold (fold sizes, the time blocks for the
+    time split, train and validation score of `tuning.metric[task]`, their gap, every validation metric, the
+    inner best score, the threshold and the chosen params); the out-of-fold predictions (see
+    `out_of_fold_rows`); and the fingerprint of the outer folds (see `folds_fingerprint`).
     """
-    metric = cfg["tuning"]["metric"]
-    rows = []
-    oof_pred = np.full(len(X), np.nan)
+    metric = cfg["tuning"]["metric"][task]
+    rows, oof = [], []
     outer_folds = list(outer_cv.split(X, y, groups))
     for fold, (train_idx, val_idx) in enumerate(outer_folds, start=1):
         X_train, y_train, g_train = X.iloc[train_idx], y.iloc[train_idx], groups.iloc[train_idx]
         X_val, y_val = X.iloc[val_idx], y.iloc[val_idx]
 
-        best_params, inner_best = tune_pipeline(task, cfg, X_train, y_train, g_train, inner_cv)
-        pipeline = build_pipeline(task, cfg).set_params(**best_params)
-        threshold = None
-        if task == "classification":  # the threshold is tuned on the outer-training rows only, like the params
-            pipeline, threshold = fit_with_threshold(pipeline, cfg, X_train, y_train, g_train, inner_cv)
-        else:
-            pipeline.fit(X_train, y_train)
+        best_params, inner_best = tune_pipeline(task, cfg, X_train, y_train, g_train, inner_cv, memory)
+        # classification: the threshold is tuned on the outer-training rows only, like the params
+        pipeline, threshold, _ = fit_final(task, build_pipeline(task, cfg, memory).set_params(**best_params),
+                                           cfg, X_train, y_train, g_train, inner_cv)
 
         train_score = scorers[metric](pipeline, X_train, y_train)
         val_scores = {name: scorer(pipeline, X_val, y_val) for name, scorer in scorers.items()}
-        oof_pred[val_idx] = (pipeline.predict_proba(X_val)[:, 1] if task == "classification"
-                             else pipeline.predict(X_val))
+        oof.append(out_of_fold_rows(task, pipeline, fold, X_val, y_val, groups.iloc[val_idx], dates.iloc[val_idx]))
         rows.append({"fold": fold, **fold_sizes(cfg, dates, train_idx, val_idx),
                      "train": train_score, "validation": val_scores[metric],
                      "gap": train_score - val_scores[metric], **val_scores,
                      "inner_best": inner_best, "threshold": threshold, **best_params})
-        inner_text = "no search" if inner_best is None else f"inner best {inner_best:.3f}"
+        shown, val_shown = display_score(metric, val_scores[metric])
+        inner_text = "no search" if inner_best is None else f"inner best {display_score(metric, inner_best)[1]:.3f}"
         threshold_text = "" if threshold is None else f", threshold {threshold:.3f}"
-        print(f"  outer fold {fold}: {metric} {val_scores[metric]:.3f} ({inner_text}), params {best_params}"
+        print(f"  outer fold {fold}: {shown} {val_shown:.3f} ({inner_text}), params {best_params}"
               f"{threshold_text}")
-    return pd.DataFrame(rows), oof_pred, folds_fingerprint(X, outer_folds)
+    return pd.DataFrame(rows), pd.concat(oof, ignore_index=True), folds_fingerprint(X, outer_folds)
+
+
+def out_of_fold_rows(task: str, pipeline, fold: int, X_val, y_val, groups_val, dates_val) -> pd.DataFrame:
+    """
+    One row per validation row of an outer fold, predicted by the model fitted without it: its label in
+    train.csv (`row`), customer, purchase date, fold, true value and prediction (probability of returning for
+    classification, spend in euros for regression), plus the 0/1 decision with the fold's threshold for
+    classification. Saved in the run record, for residual plots and for looking at runs row by row.
+    """
+    table = pd.DataFrame({"row": X_val.index, "customer_id": groups_val.to_numpy(),
+                          "purchase_date": pd.to_datetime(dates_val).dt.strftime("%Y-%m-%d").to_numpy(),
+                          "fold": fold, "y_true": y_val.to_numpy()})
+    if task == "classification":
+        table["y_pred"] = pipeline.predict_proba(X_val)[:, 1]
+        table["decision"] = pipeline.predict(X_val)   # the threshold wrapper applies the fold's cut
+    else:
+        table["y_pred"] = pipeline.predict(X_val)
+    return table
 
 
 def fold_sizes(cfg: dict, dates, train_idx, val_idx) -> dict:
@@ -133,7 +157,8 @@ def load_run(cfg: dict, timestamp: str) -> dict:
 
 def compare_runs(cfg: dict, timestamp_a: str, timestamp_b: str, metric: str) -> pd.DataFrame:
     """
-    Fold-by-fold comparison of `metric` between two saved runs, given by their timestamps: one row per
+    Fold-by-fold comparison of `metric` between two saved runs of the same task, given by their timestamps
+    (regression metrics keep scikit-learn's sign, so a positive difference still means a is better): one row per
     validation year with both scores and their difference (a - b), then the mean difference and the
     years where a scores higher. No p-value: the yearly folds are few, ordered in time and share most of
     their training rows, so the comparison is read per year (is a better in every period, or only in some?).
@@ -141,14 +166,16 @@ def compare_runs(cfg: dict, timestamp_a: str, timestamp_b: str, metric: str) -> 
     gap), that is printed, since it is often the point of the comparison.
     """
     a, b = load_run(cfg, timestamp_a), load_run(cfg, timestamp_b)
-    for run, stamp in ((a, timestamp_a), (b, timestamp_b)):
-        if run["cv_strategy"] != "time_series":
-            raise ValueError(f"Run {stamp} used cv.strategy {run['cv_strategy']}, which no longer exists: "
-                             "retrain it with the time split.")
+    if a["task"] != b["task"]:
+        raise ValueError(f"Run {timestamp_a} is {a['task']} and run {timestamp_b} is {b['task']}: "
+                         "only runs of the same task can be compared.")
     if a["folds_id"] != b["folds_id"]:
         raise ValueError("The runs were validated on different folds (cv.n_splits or the cleaned data changed): "
                          "rerun one of them with the other's settings.")
     folds_a, folds_b = pd.DataFrame(a["folds"]), pd.DataFrame(b["folds"])
+    if metric not in folds_a.columns or metric not in folds_b.columns:
+        available = [name for name in a["cv_scores"] if name in folds_b.columns]
+        raise ValueError(f"Metric {metric} was not scored in both runs. Options: {available}")
     table = folds_a[["fold", "val_start", "val_end"]].copy()
     table["a"], table["b"] = folds_a[metric], folds_b[metric]
     table["difference"] = table["a"] - table["b"]
@@ -165,14 +192,14 @@ def compare_runs(cfg: dict, timestamp_a: str, timestamp_b: str, metric: str) -> 
 
 
 def training_text(run: dict) -> str:
-    """How a run built its training folds: window and gap (records saved before the window option: expanding)."""
-    gap = "gap" if run.get("time_gap") else "no gap"
-    return f"{describe_window(run.get('window_years'))}, {gap}"
+    """How a run built its training folds: window and gap."""
+    gap = "gap" if run["time_gap"] else "no gap"
+    return f"{describe_window(run['window_years'])}, {gap}"
 
 
 def save_run(task: str, cfg: dict, run: dict) -> Path:
     """
-    Saves one run record (strategy, folds fingerprint, fold table, CV scores) as
+    Saves one run record (strategy, folds fingerprint, fold table, CV scores, out-of-fold predictions) as
     results_dir/runs/<timestamp>.json, and appends its summary to the scoreboard. Named by timestamp
     so the files sort by date and `compare` can find a run by it; task, strategy and model are inside
     the record and in the scoreboard. Records are kept per run, so every run stays comparable.
@@ -189,9 +216,9 @@ def save_run(task: str, cfg: dict, run: dict) -> Path:
 def append_scoreboard(task: str, cfg: dict, run: dict, run_path: Path):
     """Appends one row per run to results_dir/runs_<task>.csv: when, which settings, and mean/std per metric."""
     row = {"timestamp": run["trained_at"], "config_hash": run["config_hash"], "model": run["model_type"],
-           "cv_strategy": run["cv_strategy"], "time_gap": "" if run["time_gap"] is None else str(run["time_gap"]),
-           "window_years": run.get("window_years") or "", "folds_id": run["folds_id"],
-           "threshold": run["threshold"], "run_file": run_path.name}
+           "cv_strategy": run["cv_strategy"], "time_gap": str(run["time_gap"]),
+           "window_years": run["window_years"] or "", "folds_id": run["folds_id"],
+           "threshold": "" if run["threshold"] is None else run["threshold"], "run_file": run_path.name}
     for name, s in run["cv_scores"].items():
         row[f"{name}_mean"], row[f"{name}_std"] = s["mean"], s["std"]
     path = ROOT / cfg["output"]["results_dir"] / f"runs_{task}.csv"
