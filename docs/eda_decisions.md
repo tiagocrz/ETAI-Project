@@ -18,7 +18,8 @@ never reaches the model, and no error tells you, so the data card makes sure not
 - `days_since_previous_purchase`, `prior_mean_gap_days` and `purchase_count_90d/180d/365d` reach the model only as
   their bins (`<column>_bin`, `docs/binning_decisions.md`). The EDA studies them as raw columns with the other 21
   numeric features, since the bins come later.
-- `random_noise` stays in as a sanity check for feature selection: anything ranked below it is suspicious.
+- `random_noise` stays in as a sanity check for feature selection: anything ranked below it is suspicious. 7.5
+  confirms it carries no information.
 - Dropped: `Total Liquido` and `Total a Pagar` (exact combinations of other amounts, 4.2),
   `prior_mean_purchase_value` (total / count, 4.1) and `document_series` (a time marker with no signal, 7.3). They
   stay in the data but are never features (`Total a Pagar` still feeds the engineered `order_vs_usual`).
@@ -314,6 +315,30 @@ the transform suffer, the transform can move before the structural step. Since f
 columns reach the model only as bins, so this now matters for `prior_std_gap_days` (still a feature), and for the day
 columns only if they are switched back on.
 
+### 7.5 `random_noise`: does it carry information?
+
+The brief asks whether it holds useful information. The earlier looks (medians in 7.1, box plots in 7.2, r = -0.012
+in the data notes) only catch a straight-line link, so it is checked further: against the targets with mutual
+information, which catches a link of any shape; against time and the other columns, in case it is a hidden marker of
+when the purchase was made or of another value; and per customer, since a value fixed per customer would let a tree
+recognise customers (7.3). Where no standard test fits, the noise is shuffled 200 times and the 95th percentile of the
+shuffled results is the bar.
+
+- Shape: a standard normal (mean -0.02, std 1.00, skewness 0.05), the same in test (mean 0.04, std 1.02,
+  Kolmogorov-Smirnov p = 0.12). Its only gaps are the 65 empty rows.
+- Target: ROC AUC 0.495. The return rate per decile stays between 0.51 and 0.60 with no pattern (chi-square
+  p = 0.22). Mutual information is 0.005, below the 0.010 that shuffled noise reaches. With spend among returners,
+  Spearman 0.011 (p = 0.52).
+- Hidden marker: at most |r| = 0.035 with any of the 25 numeric features (`prior_total_spend`), within what 25 tests
+  give by chance and negligible in size; 0.018 with the purchase date (p = 0.14); no difference between the levels of
+  any categorical (smallest Kruskal-Wallis p = 0.10, `salesperson`).
+- Customer: among customers with two or more purchases, the customer explains 0.077 of its variance, about what
+  shuffled noise gives (95th percentile 0.077). A value fixed per customer would be close to 1.
+
+Decision: it carries no information, so it stays as a sanity check, as decided in the data card. A selector that
+keeps it, or a feature ranked below it, is suspect. Distance-based steps weigh it like any other column, which is one
+reason the KNN imputer lost in 9.2.
+
 ## 8. Multicollinearity (VIF)
 
 A correlation compares two columns at a time. VIF also catches a column that is a combination of several others:
@@ -525,6 +550,144 @@ so a column can still be tried by adding it to `clientes_columns`. One idea wort
 customer registered, at the time of the purchase (purchase year - `customer_since_year`), differs from tenure in about
 a third of rows. That would be feature engineering in `FeatureEngineer`, not a join.
 
+## 11. Outliers
+
+"Outlier" covers three different things, and each is checked on the data where it shows:
+
+| Kind | What it is | Checked on | Where |
+|---|---|---|---|
+| Invalid | breaks a domain rule (1e9, -4, a sign flip) | raw values | 3-4: NaN in `cleaning.py` |
+| Extreme | a valid value far out in one column's tail | cleaned values, in euros, days and counts | 11.2 |
+| Anomalous | each value is plausible, the combination is rare | the preprocessed features | 11.3 |
+
+Extremes are judged in real units, because plausibility is a business question and after a transform the tail looks
+ordinary. Anomaly detectors compare rows across all columns at once, so they need every column as a number, without
+gaps and on one scale. That is the output of preprocessing, which is also where such a step would sit in the Pipeline.
+
+The usual objection to this order is that the extremes then pull the fitted preprocessing: the scaler's mean and
+spread, Yeo-Johnson's λ, the imputer's regressions. Here that is what should happen. The extremes are real and kept,
+so the fitted steps meet them at prediction time too. Yeo-Johnson runs before the imputer (9.2), so its regressions
+work on the compressed scale, where the tails pull much less. And an imputed value is a guess near the typical value,
+so imputing can only make a row look more ordinary, never flag it (the gaps are about 3% per column).
+
+### 11.1 Invalid values
+
+Done in sections 3-4 and applied by `cleaning.py` to every file. After cleaning every rule holds (4.3).
+
+### 11.2 Extreme values
+
+For each numeric feature: the maximum against the 99th percentile, and how many customers the top 1% of rows (65)
+come from. A tail from a single customer could be one bad record. A tail spread over many customers is how the column
+is.
+
+- Current purchase: the maximum is 2.5-4x the 99th percentile, and the top 1% comes from 20-41 customers per column.
+  `Total Desc_ Global` (28x) and `Total Portes` (15x) are almost always 0, so any fee is far out.
+- Timing history: also 28-60 customers. The longest gap, 3,199 days, is a customer coming back after almost 9 years,
+  inside the 9.6 years the data covers.
+- Value and count history: the top 1% comes from 1-9 customers, and for the counts from one, the customer with 276
+  purchases, who has the largest counts by construction. These rows pass every rule between columns (11.3).
+
+Nothing is removed or capped. Trees only use the order of the values, so a cap would only merge the tail into one
+value. Linear models get Yeo-Johnson (7.4), which already pulls the tails in. The tail of the spend target (2.5) is for
+the regression stage.
+
+### 11.3 Anomalous combinations
+
+Two detectors, Isolation Forest (about 0.5 for an ordinary row, towards 1 for an anomaly) and the Local Outlier Factor
+(LOF, about 1 ordinary, above 1.5 clearly sparser than its neighbours), are fitted on all of train. This is a diagnosis.
+As a pipeline step, a detector would be fitted on each fold's training rows and would score validation, test and
+client rows without seeing them.
+
+They run on the training rows as a distance-based model gets them: structural fill, Yeo-Johnson, iterative imputer,
+standard scaler and one-hot categories (7.4, 9), 144 columns, 105 of them one-hot. The scaler and the transform are
+switched on only for this check, in a copy of the config. The preprocessing's own options are used instead of a
+separate scaler because that is what an anomaly step would receive in the Pipeline, and because `build_preprocessor`
+scales only the numeric columns. A scaler over everything would also blow up the one-hot columns of rare levels (a
+level held by 1% of rows would become about 10), and LOF would mostly find rare levels. Without the scaling, the money
+columns would decide which rows are near each other. The scaler is the standard one, not the robust one: `Total
+Portes` and `Total Desc_ Global` have an interquartile range of 0, which the robust scaler leaves unscaled.
+
+The distance is Euclidean over all columns, each counting the same. A different category level adds as much as a gap
+of 1.4 standard deviations in a numeric column, and `random_noise` counts as much as any real feature. Two of these
+choices were checked by changing them: without Yeo-Johnson a third of LOF's top 5% changes (215 of 323 rows kept),
+so the transform decides what "unusual" means (without it the money columns weigh more); without `random_noise` 282
+of 323 stay, so it matters little (7.5).
+
+- No two rows are identical (`random_noise` alone makes each unique), so the LOF rule that k must exceed the largest
+  group of identical rows doesn't bind, and the top 5% barely changes between k = 20 and k = 50 (253 of 323 shared).
+- Isolation Forest stays at or below 0.53, so no row reaches the usual 0.6 cut: with 105 one-hot columns, random cuts
+  isolate rows poorly. 29 rows pass 0.5. LOF puts 71 rows above 1.5 for both k: the robust ones, high whatever the
+  neighbourhood size, so not an artefact of one k.
+- The two agree little (76 of 323 rows shared in their top 5%): one measures distance from every row, the other
+  sparseness compared with a row's own neighbours.
+
+The detectors also work as an audit of the cleaning. The rules only catch the problems someone thought to check; a
+detector surfaces whatever is unusual across all columns, with no rule needed. If the most unusual rows turn out to
+be consistent purchases, no kind of error slipped past the rules.
+
+The audit: the 71 robust LOF rows and the 29 Isolation Forest rows above 0.5 (9 in both) were checked against the
+section 4 rules and against new checks between columns that cleaning doesn't make (count x min <= prior total <= count
+x max, days since previous <= tenure, a purchase in the last 30 or 365 days if and only if the previous one was within
+them, spend in a window if and only if a purchase in it, line discount <= gross, tax <= 23% of net, at least one line
+item, cost <= net, cost above 0). They were also read one by one.
+
+- No flagged row breaks a rule or a new check, except for cost (below). The new checks hold in every other row too,
+  so the cleaned data is consistent beyond what cleaning enforces.
+- The flagged rows are real purchases from 58 and 25 customers (at most 3 rows from one): big first orders, rare
+  category levels, and in every robust LOF row a value beyond 3 std, mostly a shipping fee or global discount, or an
+  order far from the customer's usual (`order_vs_usual`, `recency_ratio`). Binary flags are left out of that count,
+  because a 0/1 flag at 9% ones sits at about 3 std whenever it is 1.
+- What makes a row unusual here is sometimes the scaling of a column that is almost always 0, not a strange purchase.
+
+Cost, which no rule covered:
+
+- Cost above net, a sale where the goods cost the company more than the customer paid: 39 rows (0.6%), 4 in test,
+  from 25 customers. Median 1.22x the net, a few 3-5x, and one customer has 7, all with about 60% line discounts.
+  Selling below cost is possible (deep discounts, clearance), and the cost often looks like a calculated average
+  (values such as 6,897.230661), which makes a sale slightly below it more likely. So it is not invalid. The
+  detectors flagged only one: cost / net is not a column, so only a rule between the two columns finds it.
+- Cost 0: 486 rows (7.5%), 28 in test (2.8%), with nothing between 0 and 0.37 EUR. These purchases have few lines
+  (median 2 against 11), are whole-euro amounts more often (37% against 9%), reach 9,763 EUR, and come from 154
+  customers who also have 3,102 purchases with a cost, so it is a kind of invoice, not a kind of customer. The share
+  peaks in 2019-2020 (12%) and is 4% since 2022, in line with test. A 0 may mean "not recorded" or "no cost" (a
+  service), and the data can't tell which. They return more often (0.68 against 0.56).
+- Both are kept as they are. Neither is impossible, trees can split 0 off on its own, and it carries signal. As NaN,
+  the imputer would invent a cost and lose it.
+
+Do unusual purchases return differently? The target is used only to judge the score, not for cleaning.
+
+- Isolation Forest: the top 5% return about as often as the rest (0.53 against 0.56, p = 0.34). The most ordinary
+  tenth returns least (0.43), so the score holds some information (ROC AUC 0.57), but part of it is first purchases
+  (55% of the rows above 0.5), which the model already sees.
+- LOF: the top 5% return a little less (0.50 against 0.56, p = 0.03, optimistic because one customer's rows are not
+  independent), and the tenths are flat (0.50-0.60). ROC AUC 0.52.
+- At the very top (the 71 and 29 rows) the return rate is lower (0.42 and 0.28), partly because many are first
+  purchases (33% return, 6.4). The groups are small.
+- Rescaling a score (squaring it, for example) can't change this: trees and ROC AUC only use the order of the rows.
+- Test is only slightly more unusual than train: scored by the detectors fitted on train, 6-7% of test rows are above
+  train's 95th percentile, against 5%.
+
+### 11.4 Decision
+
+- No row is removed, not even from training only: the extreme and unusual rows are real purchases, test holds the
+  same kind, and every test row needs a prediction.
+- No column is capped: trees only use the order, and linear models get Yeo-Johnson.
+- No anomaly score is added as a feature: LOF's carries almost no signal, and part of Isolation Forest's is first
+  purchases, already a feature. It can still be measured in CV at the modelling stage, which needs an anomaly step in
+  the Pipeline after preprocessing and before selection.
+- `Custo` above net and `Custo` = 0 stay as they are.
+
+If the anomaly score is tried later, the step works like this. It appends one column, `anomaly_score`, to every row:
+training, validation and test rows and a client purchase, since the model can only use a column every row has. The
+detector is fitted on the training rows of each fold, and every row is scored on its own against those rows (LOF needs
+`novelty=True` for that). So a test row's score uses only that row and the training data, as the brief requires, and
+it is no more leakage than an imputer fitted on train and applied to test. It would leak if the detector were fitted
+on test rows, or on all labelled rows before the CV split. The detectors never see the target (test rows have none);
+the target only judges whether the score is worth keeping, as in 11.3. The score is relative to the training rows, so
+the same purchase can score slightly differently in each fold.
+
+Nothing changes in `cleaning.py` or `config.yaml`.
+
 ## Summary and decisions
 
 The verdict table at the end of the notebook lists every issue and its action. The sections above give the reasons
@@ -540,3 +703,5 @@ What the EDA deliberately doesn't decide:
 - Feature selection: `random_noise` stays as a sanity check, so a selector that keeps it is suspect
   (`notebooks/04_feature_selection.ipynb`).
 - A feature idea: years since the customer registered (10.4).
+- Anomaly score as a feature: not expected to help (11.3); measuring it needs an anomaly step in the Pipeline (11.4).
+- `Custo` = 0 for linear models: a 0/1 flag would keep the zeros apart from small costs (11.3). Trees don't need it.
