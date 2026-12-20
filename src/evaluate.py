@@ -7,8 +7,7 @@ import json
 from pathlib import Path
 
 import pandas as pd
-from sklearn.metrics import fbeta_score, get_scorer, make_scorer
-from sklearn.model_selection import cross_validate
+from sklearn.metrics import get_scorer
 
 from src.data import ROOT
 from src.models import build_pipeline
@@ -17,14 +16,8 @@ from src.tuning import fit_final, tune_pipeline
 
 
 def build_scorers(metrics: list) -> dict:
-    """{name: scorer} for scikit-learn metric names, plus `fbeta_<beta>` (e.g. fbeta_2)."""
-    scorers = {}
-    for name in metrics:
-        if name.startswith("fbeta_"):
-            scorers[name] = make_scorer(fbeta_score, beta=float(name.split("_", 1)[1]), zero_division=0)
-        else:
-            scorers[name] = get_scorer(name)
-    return scorers
+    """{name: scorer} for the scikit-learn metric names listed in `cv.metrics.<task>`."""
+    return {name: get_scorer(name) for name in metrics}
 
 
 def display_score(name: str, value: float):
@@ -42,22 +35,6 @@ def summarize_folds(fold_scores: pd.DataFrame, metrics) -> dict:
     """{metric: {"mean", "std"}} over the folds of a fold-score table."""
     return {name: {"mean": float(fold_scores[name].mean()), "std": float(fold_scores[name].std(ddof=1))}
             for name in metrics}
-
-
-def cross_validate_folds(pipeline, X, y, groups, cv, scorers: dict) -> pd.DataFrame:
-    """
-    Fits a fresh copy of the whole pipeline on each fold's training part and scores it on the
-    validation part. Returns one row per fold with the validation score of every metric.
-    """
-    scores = cross_validate(pipeline, X, y, groups=groups, cv=cv, scoring=scorers)
-    fold_scores = pd.DataFrame({name: scores[f"test_{name}"] for name in scorers})
-    fold_scores.insert(0, "fold", range(1, len(fold_scores) + 1))
-    return fold_scores
-
-
-def cross_validate_pipeline(pipeline, X, y, groups, cv, scorers: dict) -> dict:
-    """Plain CV of one fixed pipeline. Returns {metric: {"mean", "std"}}."""
-    return summarize_folds(cross_validate_folds(pipeline, X, y, groups, cv, scorers), scorers)
 
 
 def nested_cross_validate(task: str, cfg: dict, X, y, groups, outer_cv, inner_cv, scorers: dict, dates, memory=None):

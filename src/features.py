@@ -77,6 +77,15 @@ def discount_share(df: pd.DataFrame) -> pd.Series:
     return _ratio(df["Total Desc_ Linha"] + df["Total Desc_ Global"], df["Total Bruto"])
 
 
+def cost_is_zero(df: pd.DataFrame) -> pd.Series:
+    """
+    1 if the cost is exactly 0 (7.5% of train). For the linear regressor: a 0 cost is a different kind of invoice
+    (cost not recorded, or a service; EDA 11.3), not the cheapest possible purchase, but Lasso puts `Custo` on one
+    straight line, so this flag gives those rows an effect of their own. Trees can split 0 off without it.
+    """
+    return (df["Custo"] == 0).astype(float).where(df["Custo"].notna())
+
+
 # Calendar
 def month(df: pd.DataFrame) -> pd.Series:
     """Month of the purchase (1-12): seasonality."""
@@ -107,6 +116,7 @@ _FEATURES = {
     "count_trend_90d": (count_trend_90d, ["purchase_count_90d", "purchase_count_180d"]),
     "order_vs_usual": (order_vs_usual, ["Total a Pagar", "prior_total_spend", "prior_purchase_count"]),
     "discount_share": (discount_share, ["Total Desc_ Linha", "Total Desc_ Global", "Total Bruto"]),
+    "cost_is_zero": (cost_is_zero, ["Custo"]),
     "month": (month, ["purchase_date"]),
     "end_of_month": (end_of_month, ["purchase_date"]),
     "window_has_august": (window_has_august, ["purchase_date"]),

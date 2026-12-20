@@ -29,7 +29,13 @@ data:
 # so every model shows the settings it used.
 task_overrides:
   classification: {}
-  regression: {}
+  regression:
+    features:
+      # The engineered list of `features` below plus "cost_is_zero", for the linear regressor only: Lasso reads a 0
+      # cost as the cheapest purchase, while it is a different kind of invoice (EDA 11.3); the flag gives it its own
+      # coefficient. Trees split 0 off on their own. Lists replace, so keep this list in step with the one below.
+      engineered: ["recency_ratio", "spend_per_tenure_day", "count_trend_90d", "order_vs_usual", "discount_share",
+                   "cost_is_zero", "month", "end_of_month", "window_has_august", "window_has_december"]
 
 cleaning:
   # Counts are float in train only because of NaNs; cast to float everywhere so dtypes match.
