@@ -686,4 +686,5 @@ What the EDA deliberately doesn't decide:
 - A feature idea: years since the customer registered (10.4).
 - Anomaly score as a feature: not expected to help (11.3); measuring it needs an anomaly step in the Pipeline (11.4).
 - `Custo` = 0 for linear models: a 0/1 flag keeps the zeros apart from small costs (11.3). Built as the engineered
-  feature `cost_is_zero`, given to the regressor only (`task_overrides.regression`); trees don't need it.
+  feature `cost_is_zero` and tested on the regressor: it made Lasso worse, so it is not used
+  (`docs/final_model_decision.md`).

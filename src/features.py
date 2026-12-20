@@ -82,6 +82,7 @@ def cost_is_zero(df: pd.DataFrame) -> pd.Series:
     1 if the cost is exactly 0 (7.5% of train). For the linear regressor: a 0 cost is a different kind of invoice
     (cost not recorded, or a service; EDA 11.3), not the cheapest possible purchase, but Lasso puts `Custo` on one
     straight line, so this flag gives those rows an effect of their own. Trees can split 0 off without it.
+    Tested on the regressor and not used: it made Lasso worse (docs/final_model_decision.md).
     """
     return (df["Custo"] == 0).astype(float).where(df["Custo"].notna())
 

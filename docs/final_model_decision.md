@@ -111,6 +111,26 @@ It did not help:
 
 The final regressor keeps `numeric_transform: "none"`.
 
+### `cost_is_zero` check
+
+A 0 cost (7.5% of rows) is a different kind of invoice (EDA 11.3), but Lasso puts `Custo` on one straight line, so we
+swept every regressor again with the 0/1 flag `cost_is_zero` added (`task_overrides.regression.features.engineered`,
+same folds). It made Lasso worse:
+
+| Lasso | RMSE | MAE | R² | RMSE 2020-21 |
+|---|---|---|---|---|
+| **Without the flag** | **2,007 ± 278 €** | **1,251 €** | **0.442** | **2,098 €** |
+| With the flag | 2,030 ± 288 € | 1,276 € | 0.431 | 2,205 € |
+
+- Four of the five years are unchanged (within 7 €). In 2020-21 the outer fold's search picked other settings
+  (`min_votes` 1, `alpha` 222) and lost 107 €.
+- The flag never reaches the final Lasso: with it, the final search picks `min_votes` 2, and the selector keeps 20
+  columns without `cost_is_zero`. It changes which settings win the search, not the model's coefficients.
+- Lasso still ranked first among ties (elastic net 2,027 €, better in 2 of 5 years), so the model choice did not
+  depend on it.
+
+The final regressor does not use `cost_is_zero`; the feature stays available in `src/features.py`.
+
 ## Runs
 
 | Task | Model | Sweep run (`results/runs/`) |
