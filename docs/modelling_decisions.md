@@ -116,6 +116,24 @@ the outer loop, 3 inner folds, a 90-day train-validation gap and a sliding 6-yea
   would hurt RMSE.
 - 28 out-of-fold predictions are negative; `predict` clips spend at 0 (`src/predict.py`).
 
+### Target transform: log1p, tried and rejected
+- Spend has a long right tail (EDA 2.4-2.5), so the regressor was also trained on log(1 + spend), with predictions
+  turned back into euros (a `target_transform: log1p` option, added on 18 Dec).
+- Tested on a random forest, against the same random forest on spend in euros, in an early run of the pipeline (before
+  the strict gap and the final feature set). The log target was worse on every metric:
+
+  | Random forest | RMSE | MAE | R² |
+  |---|---|---|---|
+  | Spend in euros | **2,345 €** | **1,233 €** | **0.452** |
+  | log1p target | 2,587 € | 1,267 € | 0.334 |
+
+- A likely reason: turned back into euros, a model fitted on the log scale predicts close to the typical customer
+  rather than the average one, so it under-predicts the big spenders, which is what RMSE punishes most and what R²
+  measures against.
+- The option was removed and the regressor learns spend in euros. It was not re-run for Lasso: the same pull would hit
+  the big spenders that already carry most of its error (residuals above), and putting the spend inputs on a log-like
+  scale also made Lasso worse (Yeo-Johnson check, `docs/final_model_decision.md`).
+
 ### Coherence with classification
 The two models are one tool, used when no label exists yet: the business sees a purchase and wants to know whether
 the customer will come back and, if so, how much they will spend. So the regressor answers "how much will this

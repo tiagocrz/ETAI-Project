@@ -21,8 +21,9 @@ validation year) and without `random_noise`.
    is what R² = 0 means, so R² must be clearly above 0.
 3. Shortlist the models close to the best, then read them year by year: better in (nearly) every year is better; a
    small mean gap won in 3 of 5 years is a tie.
-4. Break ties by the most recent year (closest to `test.csv`), stability (std over years), a smaller train-validation
-   gap, then simplicity and explainability.
+4. Break ties by the most recent year (closest to `test.csv`) when its difference is larger than the year-to-year
+   noise (the std of the yearly differences), then stability (std over years), a smaller train-validation gap, then
+   simplicity and explainability.
 
 Every swept model beats both baselines, so none was excluded at step 2.
 
@@ -57,8 +58,23 @@ F1 of random forest against each runner-up, year by year (2020-21 to 2024-25):
 - CatBoost and logistic regression have a higher and steadier balanced accuracy (0.698 against 0.676), and ROC AUC is
   a tie among the top five (0.783-0.787), so neither changes the ranking.
 
+What the F1 means:
+
+- **The margin over the baseline is modest.** F1 0.754 against 0.715 for predicting that every customer returns
+  (+0.039). With 56% of purchases followed by a return, that baseline already scores well on F1. ROC AUC (0.786), which
+  does not depend on the threshold, shows the model ranks customers clearly better than chance.
+- **F1 only rewards the "returns" class.** Correctly spotting a customer who will not return earns no F1 (true
+  negatives are not in the formula), so a threshold tuned for F1 leans towards predicting returns (the cut is 0.444).
+  The Kaggle metric is F1, so the submission keeps that cut. For the business use of finding customers who will not
+  come back, balanced accuracy (0.676, in the table) is the fairer summary, and a higher cut would flag more of them;
+  the probability itself, which the client shows, does not depend on the cut.
+
 Final search (`select__min_votes` 1): 359 trees, `max_depth` 11, `min_samples_leaf` 4, `min_samples_split` 37,
 `max_features` "log2", balanced class weights. Decision threshold tuned for F1 on the inner folds: 0.444.
+
+Tuning helped: the same random forest without the search (library defaults, `min_votes` 2, only the threshold tuned)
+scores F1 0.733 on the same 5 validation years and 6-year window (`notebooks/02_splitting-and-evaluation.ipynb`,
+section 2), against 0.754 tuned.
 
 ## Regression: Lasso
 

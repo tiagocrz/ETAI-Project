@@ -243,7 +243,6 @@ models:
     # | hist_gradient_boosting | xgboost | lightgbm | catboost
     type: "lasso"
     params:
-      # loss "gamma" (or "poisson") would fit a positive, skewed target like spend, still predicting in euros
       hist_gradient_boosting: {early_stopping: false}
       lasso: {max_iter: 10000}              # the default 1000 iterations can stop before converging
       elastic_net: {max_iter: 10000}

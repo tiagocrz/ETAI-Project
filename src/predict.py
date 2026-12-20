@@ -59,7 +59,9 @@ def run_predict(cfg: dict):
     else:
         print("No regression model saved: run `python main.py train --task regression` for the regression CSV.")
 
-    test = join_clientes(clean(load_raw(cfg, "test_file"), cfg), cfg)
+    # cleaned and joined with the classifier's saved config, so test is prepared exactly as its training data was
+    # (task_overrides can't change cleaning or the join, so both models share these settings)
+    test = join_clientes(clean(load_raw(cfg, "test_file"), clf_meta["config"]), clf_meta["config"])
     X_clf, _, _ = split_xyg(test, clf_meta["config"], "classification")
     X_reg = split_xyg(test, reg_meta["config"], "regression")[0] if reg_meta else None
     preds = predict_both(classifier, regressor, X_clf, X_reg, clf_meta["threshold"])
