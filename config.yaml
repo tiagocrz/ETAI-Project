@@ -25,8 +25,9 @@ data:
 
 # Per-task changes on top of this file, merged like the files in configs/ (only features, preprocessing,
 # selection and cv), e.g. regression: {preprocessing: {numeric_transform: "yeo_johnson"}} to transform the
-# regressor's inputs only (tested: it made Lasso worse, docs/final_model_decision.md). Saved in each model's meta,
-# so every model shows the settings it used.
+# regressor's inputs only. Tested and rejected for the regressor (docs/final_model_decision.md): Yeo-Johnson, and the
+# engineered flag "cost_is_zero" (both made Lasso worse). Saved in each model's meta, so every model shows the
+# settings it used.
 task_overrides:
   classification: {}
   regression: {}

@@ -90,7 +90,7 @@ models/, results/  generated outputs
 8. **Scoreboard.** Append one row per evaluation run to `results/runs_<task>.csv` (timestamp, config hash, model, CV mean/std per metric).
 
 ### Origin of the code
-The core comes from the course pipeline (`course_helpers.py`, weeks 3–8): `clean_dataset`, `flag_invalid_values`, `drop_duplicate_rows`, `add_missingness_indicators`, `build_preprocessor`, `build_model`, `build_pipeline`, `build_scorers`, `cross_validate_pipeline`, `tune_pipeline`, `nested_cross_validate`, `corrected_paired_test`. Adapt these rather than writing new versions. The known changes needed are `groups=` support, regression support, and a group-aware CV for `TargetEncoder`.
+The core comes from the course pipeline (`course_helpers.py`, weeks 3–8), adapted for regression and time-ordered folds: `flag_invalid_values`, `drop_duplicate_rows`, `build_preprocessor`, `build_model`, `build_pipeline`, `build_scorers`, `tune_pipeline`, `nested_cross_validate`. Adapt these rather than writing new versions. Course helpers deliberately not used: `clean_dataset` (replaced by `clean` in `src/cleaning.py`), `add_missingness_indicators` (no `_was_missing` flags, EDA 6.4), `cross_validate_pipeline` (every estimate comes from nested CV) and `corrected_paired_test` (yearly folds are compared year by year with `compare`, not with a p-value).
 
 ## Outputs
 - Kaggle file: `ID, repeat_purchase_90d`, the same rows and IDs as `sample_submission.csv`.

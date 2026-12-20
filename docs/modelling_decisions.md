@@ -58,13 +58,16 @@ the outer loop, 3 inner folds, a 90-day train-validation gap and a sliding 6-yea
 - `VoteSelector`: a column is kept when at least `min_votes` of 3 methods choose it (random forest importance, mutual
   information, L1). `selection.params.min_votes: 2`, tuned between 1 and 3 together with the model.
 - The notebook fits the selector once, only to inspect the votes. Scoring a model on columns chosen with the same
-  rows would leak (class 08, section 5); the performance estimate comes from `main.py train`, where the selector is
+  rows would leak; the performance estimate comes from `main.py train`, where the selector is
   refitted inside each fold.
 - Input: 142 columns after preprocessing (32 raw columns, 4286 rows in the 6-year window). One-hot encoding produces
   most of them: `transport_method` 53, the 7 binned features 37, numeric columns 31.
 - Votes on the final rows: 33 of 142 kept (16 numeric, 15 bin levels, 2 category levels). 10 columns get 3 votes,
   23 get 2, 14 get 1, 95 get none. Past spend and purchase counts are kept; only 2 of 74 category levels survive and
   all 53 `transport_method` levels are dropped.
+- These counts use `min_votes: 2`. The final search chose `min_votes: 1` for both models (`docs/final_model_decision.md`),
+  so the final random forest receives the 47 columns with at least one vote (the 33 above plus the 14 with one), and
+  the final Lasso 78 columns (its own votes for spend), of which its L1 penalty keeps 36.
 - Stability over the 5 outer folds: 22 columns are kept in every fold (all 22 also kept on the final rows), 123 are
   never kept. 7 of the 33 final columns are kept in 2 or fewer folds (`N_ Detalhes`, salesperson
   `VLOOKUP Master 4`, and bin levels of `prior_mean_gap_days`, `purchase_count_180d` and `gap_regularity`): the
@@ -114,8 +117,20 @@ the outer loop, 3 inner folds, a 90-day train-validation gap and a sliding 6-yea
 - 28 out-of-fold predictions are negative; `predict` clips spend at 0 (`src/predict.py`).
 
 ### Coherence with classification
-- The regressor trains only on rows with `repeat_purchase_90d == 1`, and spend is predicted only for rows the
-  classifier predicts will return (`src/predict.py`, `predict_both()`).
+The two models are one tool, used when no label exists yet: the business sees a purchase and wants to know whether
+the customer will come back and, if so, how much they will spend. So the regressor answers "how much will this
+customer spend in the next 90 days if they return?", and the classifier decides who gets that answer.
+
+- **Prediction:** spend is predicted only for rows the classifier predicts will return (`predict_both()` in
+  `src/predict.py`, used by `predict` and the client). Nobody else gets a spend.
+- **Training:** the regressor learns from customers who actually returned (`repeat_purchase_90d == 1`, spend
+  recorded, and not in the last 90 days of `train.csv`; `regression_rows` in `src/data.py`). Spend only exists for
+  them, and training on the classifier's predictions instead would tie the regressor to one classifier and threshold.
+- **Evaluation:** the regressor is scored on actual returners in the outer folds of nested CV (RMSE, MAE, R²), as the
+  brief grades it. This measures the spend answer on its own, separately from the return decision.
+- **What follows:** a customer wrongly predicted to return still gets a spend, which should be read as "if they
+  return"; a customer wrongly predicted not to return gets none. Spend is clipped at 0 € because a linear model can
+  predict below it (28 negative out-of-fold predictions in the final Lasso run).
 
 ## 6. Model comparison (`notebooks/07_model_comparison.ipynb`)
 - Final models: random forest (F1 0.754 ± 0.030) and Lasso (RMSE 2,007 ± 278 €), from nested-CV scores of the sweep.

@@ -16,8 +16,8 @@ never reaches the model, and no error tells you, so the data card makes sure not
   on later years, trained on earlier ones (README, "How we got here"). A customer-grouped split was tried first, but
   it mixes the years, so it trains on purchases that come after the ones it validates.
 - `days_since_previous_purchase`, `prior_mean_gap_days` and `purchase_count_90d/180d/365d` reach the model only as
-  their bins (`<column>_bin`, `docs/binning_decisions.md`). The EDA studies them as raw columns with the other 21
-  numeric features, since the bins come later.
+  their bins (`<column>_bin`, `docs/binning_decisions.md`). The EDA studies them as raw columns with the other 20
+  numeric features and `random_noise`, since the bins come later.
 - `random_noise` carries no information (7.5). It served as a sanity check while feature selection was built
   (anything ranked below it is suspicious) and is left out of the final feature set.
 - Dropped: `Total Liquido` and `Total a Pagar` (exact combinations of other amounts, 4.2),
@@ -120,12 +120,8 @@ So any fix would be a guess. As NaN, the Pipeline's imputer treats it like any o
 
 ## 6. Missing values
 
-Before choosing a fill you need to know why the value is missing:
-
-- structural: the value can't exist (a first purchase has no previous purchase). A rule explains it exactly.
-- MCAR: missing completely at random, not linked to anything observed. A simple fill is fine.
-- MAR: linked to other observed columns. A fill that uses those columns is defensible.
-- MNAR: linked to the hidden value itself. Can't be tested on observed data.
+The fill depends on why a value is missing, so the gaps are sorted first: structural ones, which a rule explains
+exactly (6.1), and the rest, tested for a link with the other columns (6.3).
 
 The gaps fall into four groups: the regression target (2.3), 65 rows where every feature is empty (only `ID`,
 `customer_id` and the class target are filled, none in test), the history columns (mostly structural), and about 3%
@@ -213,22 +209,10 @@ every plot, without the 65 empty rows and without the three columns dropped in 4
 
 ### 7.1 Shape and separation
 
-The separation plot asks whether customers who come back (class 1) differ from those who don't (class 0), and in
-which columns. A small example with one column, days since the previous purchase:
-
-| Purchase | Days since previous purchase | Came back within 90 days? |
-|---|---:|---|
-| A | 20 | yes |
-| B | 30 | yes |
-| C | 40 | yes |
-| D | 90 | no |
-| E | 100 | no |
-| F | 120 | no |
-
-The median of those who came back is 30, of those who didn't 100, and 30 / 100 = 0.3: returning customers bought much
-more recently, so the column is a strong clue. If both medians were about 60 the ratio would be 1 and the column
-would give no clue. The plot does this for every numeric column, on a log scale so that 2x higher and 2x lower have
-the same length. Only ratios of 1.5x or more either way are labelled.
+The separation plot divides the median of the customers who came back (class 1) by the median of those who didn't
+(class 0), for every numeric column. A ratio of 0.35 for days since the previous purchase means returning customers
+bought last about a third as long ago; a ratio near 1 means the column gives no clue on its own. The log scale gives
+2x higher and 2x lower the same length. Only ratios of 1.5x or more either way are labelled.
 
 Findings:
 
@@ -278,18 +262,18 @@ count matters because a level far from the average with few customers may descri
 
 ### 7.4 Skewness: which columns to transform
 
-Trees only use the order of values, so skew doesn't affect them. Models that use coefficients or distances
-(logistic and linear regression, KNN, SVM, neural networks) get pulled by long tails. Not every column needs a
-transform, and not every column needs the same one, so the choice is made by a rule instead of by eye:
-
-- Skewness about 0 is symmetric, above 1 is highly skewed (a common rule of thumb).
-- Yeo-Johnson (`PowerTransformer`) has one parameter, λ, picked by maximum likelihood to bring the column closest to
-  normal. λ = 1 changes nothing, 0.5 is close to a square root, 0 is the log. Unlike the log it accepts zeros and
-  negatives.
-- A column is transformed when its skewness is above 1 and Yeo-Johnson brings it between -1 and 1.
+This section prepares the `numeric_transform: "yeo_johnson"` option for the models that use coefficients or
+distances. Not every column needs a transform, and not every column needs the same strength, so the columns are
+chosen by a rule instead of by eye: skewness above 1, and Yeo-Johnson (`PowerTransformer`) brings it between -1 and
+1. Yeo-Johnson rather than a log because many of these columns hold zeros, and because the strength it fits differs
+per column (below).
 
 The data is train after `clean()`, without the empty rows, each column without its NaN. This only decides which
-columns are transformed. In the Pipeline, λ is fitted again on the training rows of each fold.
+columns the option transforms. In the Pipeline, λ is fitted again on the training rows of each fold.
+
+Outcome at the modelling stage: the transform was tested on every regressor and made the final Lasso worse (+122 €
+RMSE, `docs/final_model_decision.md`), so `numeric_transform` is `"none"` for every model. `transform_columns` stays
+in `config.yaml` for the option.
 
 Results:
 
@@ -335,15 +319,13 @@ shuffled results is the bar.
 - Customer: among customers with two or more purchases, the customer explains 0.077 of its variance, about what
   shuffled noise gives (95th percentile 0.077). A value fixed per customer would be close to 1.
 
-Decision: it carries no information, so it stays as a sanity check, as decided in the data card. A selector that
-keeps it, or a feature ranked below it, is suspect. Distance-based steps weigh it like any other column, which is one
-reason the KNN imputer lost in 9.2.
+Decision: it carries no information. It served as a sanity check while feature selection was built (a selector that
+keeps it, or a feature ranked below it, is suspect) and is left out of the final feature list (data card).
+Distance-based steps weigh it like any other column, which is one reason the KNN imputer lost in 9.2.
 
 ## 8. Multicollinearity (VIF)
 
-A correlation compares two columns at a time. VIF also catches a column that is a combination of several others:
-each numeric feature is regressed on all the others and VIF = 1 / (1 - R²). Under 5 is fine, 5-10 high, above 10 very
-high, and a huge value means an exact linear combination.
+VIF is used on top of the correlations because it also catches a column that is a combination of several others.
 
 - Computed with scikit-learn's `LinearRegression` (statsmodels is not on the allowed library list, and the formula
   is the same).
@@ -435,12 +417,11 @@ categoricals. `prior_std_gap_days` only has structural gaps.
 
 ### 9.2 Numeric gaps: which imputer guesses best
 
-Hide values we know, fill them, and measure how far off each guess is. Candidates: median, mean, KNN (average of the
-5 most similar rows, on standardised columns), and iterative (each column with gaps predicted from all the others by
-linear regression, repeated until the guesses settle).
+Hide values we know, fill them, and measure how far off each guess is. Candidates: median, mean, KNN (5 neighbours,
+on standardised columns) and iterative (`IterativeImputer`, on all numeric columns).
 
-- The same steps run first as in the Pipeline: `StructuralGapFiller`, then Yeo-Johnson on the 7.4 columns. Guesses
-  are transformed back, so errors are in days or euros.
+- The same steps run first as in the Pipeline with the transform on, as planned at this stage: `StructuralGapFiller`,
+  then Yeo-Johnson on the 7.4 columns. Guesses are transformed back, so errors are in days or euros.
 - Grouped by customer: a customer's purchases share most of their history, so an imputer that sees the same
   customer's other rows looks much better than it will on new customers. With `GroupKFold` on `customer_id` (5 folds),
   each imputer is fitted on 4/5 of the customers, and on the other 1/5 one column at a time is hidden in every row
@@ -460,8 +441,8 @@ Results:
 - KNN is worse than the median (1.17-1.67x): its distance weighs every column equally, `random_noise` included, so
   the nearest rows aren't similar in the columns that matter.
 - With only the 21 transformed columns as inputs, the error for `days_since_previous_purchase` rises from 35 to 52
-  days, because `customer_tenure_days` isn't among them. So the imputer comes after the transform and sees all numeric
-  columns together.
+  days, because `customer_tenure_days` isn't among them. So the imputer comes after the transform (when it is on) and
+  sees all numeric columns together.
 - The test for the two gap columns hides values in every row where they exist, so it still measures guessing
   quality, even though only 8 real gaps are left in each.
 
@@ -552,23 +533,22 @@ a third of rows. That would be feature engineering in `FeatureEngineer`, not a j
 
 ## 11. Outliers
 
-"Outlier" covers three different things, and each is checked on the data where it shows:
+Three checks, each on the data where it shows:
 
-| Kind | What it is | Checked on | Where |
-|---|---|---|---|
-| Invalid | breaks a domain rule (1e9, -4, a sign flip) | raw values | 3-4: NaN in `cleaning.py` |
-| Extreme | a valid value far out in one column's tail | cleaned values, in euros, days and counts | 11.2 |
-| Anomalous | each value is plausible, the combination is rare | the preprocessed features | 11.3 |
+| Check | Data | Where |
+|---|---|---|
+| Invalid values (1e9, -4, sign flips) | raw values | 3-4: NaN in `cleaning.py` |
+| Extreme values in one column | cleaned values, in euros, days and counts | 11.2 |
+| Unusual combinations of plausible values | the preprocessed features | 11.3 |
 
 Extremes are judged in real units, because plausibility is a business question and after a transform the tail looks
 ordinary. Anomaly detectors compare rows across all columns at once, so they need every column as a number, without
 gaps and on one scale. That is the output of preprocessing, which is also where such a step would sit in the Pipeline.
 
 The usual objection to this order is that the extremes then pull the fitted preprocessing: the scaler's mean and
-spread, Yeo-Johnson's λ, the imputer's regressions. Here that is what should happen. The extremes are real and kept,
-so the fitted steps meet them at prediction time too. Yeo-Johnson runs before the imputer (9.2), so its regressions
-work on the compressed scale, where the tails pull much less. And an imputed value is a guess near the typical value,
-so imputing can only make a row look more ordinary, never flag it (the gaps are about 3% per column).
+spread, the imputer's regressions. Here that is what should happen. The extremes are real and kept, so the fitted
+steps meet them at prediction time too. And an imputed value is a guess near the typical value, so imputing can only
+make a row look more ordinary, never flag it (the gaps are about 3% per column).
 
 ### 11.1 Invalid values
 
@@ -594,8 +574,8 @@ the regression stage.
 
 ### 11.3 Anomalous combinations
 
-Two detectors, Isolation Forest (about 0.5 for an ordinary row, towards 1 for an anomaly) and the Local Outlier Factor
-(LOF, about 1 ordinary, above 1.5 clearly sparser than its neighbours), are fitted on all of train. This is a diagnosis.
+Two detectors, Isolation Forest (cut-off 0.6) and the Local Outlier Factor (LOF, cut-off 1.5), are fitted on all of
+train. This is a diagnosis.
 As a pipeline step, a detector would be fitted on each fold's training rows and would score validation, test and
 client rows without seeing them.
 
@@ -664,7 +644,6 @@ Do unusual purchases return differently? The target is used only to judge the sc
   independent), and the tenths are flat (0.50-0.60). ROC AUC 0.52.
 - At the very top (the 71 and 29 rows) the return rate is lower (0.42 and 0.28), partly because many are first
   purchases (33% return, 6.4). The groups are small.
-- Rescaling a score (squaring it, for example) can't change this: trees and ROC AUC only use the order of the rows.
 - Test is only slightly more unusual than train: scored by the detectors fitted on train, 6-7% of test rows are above
   train's 95th percentile, against 5%.
 
@@ -706,4 +685,6 @@ What the EDA deliberately doesn't decide:
   out of the final feature set.
 - A feature idea: years since the customer registered (10.4).
 - Anomaly score as a feature: not expected to help (11.3); measuring it needs an anomaly step in the Pipeline (11.4).
-- `Custo` = 0 for linear models: a 0/1 flag would keep the zeros apart from small costs (11.3). Trees don't need it.
+- `Custo` = 0 for linear models: a 0/1 flag keeps the zeros apart from small costs (11.3). Built as the engineered
+  feature `cost_is_zero` and tested on the regressor: it made Lasso worse, so it is not used
+  (`docs/final_model_decision.md`).
