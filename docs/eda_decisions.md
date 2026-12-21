@@ -149,7 +149,7 @@ mean something else.
 | `prior_mean_gap_days` | 0 or 1 | NaN | 0 would mean "buys extremely often" |
 
 Step 2, one of two options (`preprocessing.structural_gaps`). `config.yaml` uses the second, which works for every
-model; which one suits the tree models better is a CV comparison for the modelling stage:
+model, so all models share one preprocessing:
 
 - Models that handle NaN (XGBoost, LightGBM, HistGradientBoosting, and scikit-learn's random forest and decision trees
   since 1.4) keep the NaN. They learn a separate branch for missing, so "no history yet" stays visible.
@@ -294,8 +294,8 @@ The structural fill and the transform: `StructuralGapFiller` puts -1 in the stru
 9-16% of rows sit at -1 in three columns when λ is fitted. That spike moves λ from 0.08 to 0.23 for
 `days_since_previous_purchase` and from 0.13 to 0.35 for `prior_mean_gap_days`, so their skewness ends at 0.4-1.1
 instead of about 0. That is still most of the way down from 6.6-9.2, and -1 still lands below every real value
-(about -1.3), so the flags still mark the filled rows. We keep the simple order. If CV shows the models that need
-the transform suffer, the transform can move before the structural step. Since feature engineering, the two day
+(about -1.3), so the flags still mark the filled rows. We keep the simple order; since the final models don't use the
+transform, it only matters if the transform is switched on. Since feature engineering, the two day
 columns reach the model only as bins, so this now matters for `prior_std_gap_days` (still a feature), and for the day
 columns only if they are switched back on.
 
@@ -458,8 +458,8 @@ Pipeline.
 ### 9.4 Options in `config.yaml`
 
 - Trees that handle NaN: `structural_gaps: keep_nan`, `numeric_imputer: none`.
-- Every model: `structural_gaps: constant_with_flags`, `numeric_imputer: iterative`. This is what `config.yaml` uses;
-  which of the two suits the tree models better is a CV comparison for the modelling stage.
+- Every model: `structural_gaps: constant_with_flags`, `numeric_imputer: iterative`. This is what `config.yaml` uses,
+  so all models share one preprocessing.
 - All models: `categorical_imputer: most_frequent`, `cleaning.recover_gap_identity: true`.
 - `keep_nan` also works with the vote selector: its mutual-information and L1 voters vote on a median-filled copy,
   and the model still gets the NaN.
@@ -654,18 +654,8 @@ Do unusual purchases return differently? The target is used only to judge the sc
 - No column is capped: trees only use the order, and for the linear regressor Yeo-Johnson was tested and made Lasso
   worse (`docs/final_model_decision.md`).
 - No anomaly score is added as a feature: LOF's carries almost no signal, and part of Isolation Forest's is first
-  purchases, already a feature. It can still be measured in CV at the modelling stage, which needs an anomaly step in
-  the Pipeline after preprocessing and before selection.
+  purchases, already a feature.
 - `Custo` above net and `Custo` = 0 stay as they are.
-
-If the anomaly score is tried later, the step works like this. It appends one column, `anomaly_score`, to every row:
-training, validation and test rows and a client purchase, since the model can only use a column every row has. The
-detector is fitted on the training rows of each fold, and every row is scored on its own against those rows (LOF needs
-`novelty=True` for that). So a test row's score uses only that row and the training data, as the brief requires, and
-it is no more leakage than an imputer fitted on train and applied to test. It would leak if the detector were fitted
-on test rows, or on all labelled rows before the CV split. The detectors never see the target (test rows have none);
-the target only judges whether the score is worth keeping, as in 11.3. The score is relative to the training rows, so
-the same purchase can score slightly differently in each fold.
 
 Nothing changes in `cleaning.py` or `config.yaml`.
 
@@ -674,17 +664,17 @@ Nothing changes in `cleaning.py` or `config.yaml`.
 The verdict table at the end of the notebook lists every issue and its action. The sections above give the reasons
 for each row.
 
-### Left for the next stages
+### Settled after the EDA
 
-What the EDA deliberately doesn't decide:
+What the EDA left open, and how it ended:
 
-- Regression target: the 229 returning customers with no `spend_next_90d` (2), and a transform for its long tail.
-- Structural gaps for tree models: `keep_nan` or `constant_with_flags` (6.1, 9.4), compared in CV.
-- Bins or raw columns: whether a bin replaces its raw column (`docs/binning_decisions.md`), compared in CV.
+- Regression target: the 229 returning customers with no `spend_next_90d` (2) are left out of regression training
+  (`regression_rows` in `src/data.py`). A log1p transform for its long tail was tried and made the scores worse, so
+  spend is learned in euros (`docs/modelling_decisions.md`, section 5).
 - Feature selection (`notebooks/04_feature_selection.ipynb`): `random_noise` served as its sanity check and is left
   out of the final feature set.
-- A feature idea: years since the customer registered (10.4).
-- Anomaly score as a feature: not expected to help (11.3); measuring it needs an anomaly step in the Pipeline (11.4).
+- A feature idea: years since the customer registered (10.4). Not built: `customer_since_year` only comes through the
+  `clientes.csv` join that 10.4 rejected, and the feature differs from tenure in only about a third of rows.
 - `Custo` = 0 for linear models: a 0/1 flag keeps the zeros apart from small costs (11.3). Built as the engineered
   feature `cost_is_zero` and tested on the regressor: it made Lasso worse, so it is not used
   (`docs/final_model_decision.md`).

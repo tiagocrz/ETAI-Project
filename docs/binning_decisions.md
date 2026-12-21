@@ -40,6 +40,6 @@ Fixed edges in `config.yaml`, chosen for what they mean, so they are not tuned t
 | `spend_per_tenure_day`, `spend_*`, `purchase_count_30d` | Monotonic and stable: trees already handle them; for linear models a log transform fits better than groups |
 | Current-purchase amounts (`Total *`, `Custo`, `N_ Detalhes`), `order_vs_usual`, `discount_share`, `count_trend_90d` | Small `rate_range` or groups that overlap: no signal worth binning |
 
-## Next step
+## How the bins reach the model
 
-The binned features are added next to the raw ones, and each set is compared in nested CV with `python main.py compare`. A binned feature is kept, and possibly replaces its raw column, only if it doesn't lower the score.
+Each binned feature reaches the model only as its bin: the five raw columns with business cuts are left out of `features.numeric`, and `gap_regularity` and `spend_90d_momentum` out of `features.engineered`. The groups carry the cuts above, the open top group caps values that keep growing over time (test rows above the training range), and one-hot groups let the linear models use the non-monotonic shapes.

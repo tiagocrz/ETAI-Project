@@ -19,6 +19,8 @@ Python 3.11.
 
 pip install -r requirements.txt
 
+On macOS, LightGBM and XGBoost also need OpenMP: `brew install libomp`.
+
 ## Running the pipeline
 Put the four CSVs in `data/raw/`, then from the repo root:
 
@@ -81,6 +83,12 @@ The main decisions, in the order they were made, and where the evidence for each
    after all of `train.csv` (EDA 2.2), and a grouped split mixes the years, so it trains on purchases that come after
    the ones it validates. Every loop (nested CV, tuning, threshold) therefore uses time-ordered yearly folds: each of
    the last 5 years is validated on a model trained on the years before it.
+   - **Yearly blocks:** the final model is trained once and then predicts all of `test.csv`, about 16.5 months
+     (2025-05-24 to 2026-10-06) starting about 3 months after the last training purchase (2025-02-15). Each fold does
+     the same: one model, trained once, predicts a whole year that starts more than 90 days after its training data.
+     Shorter blocks would imitate retraining every month, which is not how test is predicted. The last test months
+     are up to about 20 months after training, further ahead than any validation year looks (about 3-15 months), so
+     the CV score is probably a little optimistic for them.
    - **90-day gap:** the target looks 90 days ahead, so a training purchase 90 days or fewer before a validation year
      has a label that depends on purchases inside that year (a purchase exactly 90 days later still counts). Those rows are left out of that fold's training part.
    - **Sliding 6-year window:** each fold, and the final model, trains only on the 6 most recent years. Notebook 02
