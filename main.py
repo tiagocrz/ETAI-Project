@@ -6,13 +6,19 @@ Command-line entry point. Parses arguments, loads the config and calls src/. No 
     python main.py predict [--config configs/dev.yaml]
     python main.py sweep [--task classification|regression|both] [--models svm catboost] [--config configs/dev.yaml]
     python main.py compare --runs <timestamp_a> <timestamp_b> [--metric f1] [--config configs/dev.yaml]
+    python main.py explain [--config configs/dev.yaml]
+    python main.py client --input examples/returning_customer.csv [--config configs/dev.yaml]
+    python main.py serve [--no-browser] [--config configs/dev.yaml]
 """
 import argparse
 from pathlib import Path
 
 import yaml
 
+from src.client import run_client
 from src.evaluate import compare_runs
+from src.explain import run_explain
+from src.server import run_server, write_dashboard
 from src.predict import run_predict
 from src.sweep import sweep
 from src.train import train
@@ -82,6 +88,19 @@ def parse_args():
                                 help="timestamps of two runs, e.g. 2026-11-30T12-39-22 (see results/runs/)")
     compare_parser.add_argument("--metric", default="f1")
     compare_parser.add_argument("--config", default=str(BASE_CONFIG))
+
+    explain_parser = commands.add_parser("explain", help="explain both saved models (SHAP), check calibration and "
+                                                         "the spend range, predict test.csv for the interface; "
+                                                         "writes explain.json and dashboard.json")
+    explain_parser.add_argument("--config", default=str(BASE_CONFIG))
+
+    client_parser = commands.add_parser("client", help="one purchase: chance of returning, decision, expected spend")
+    client_parser.add_argument("--input", required=True, help="a one-row CSV (columns of test.csv) or a JSON object")
+    client_parser.add_argument("--config", default=str(BASE_CONFIG))
+
+    serve_parser = commands.add_parser("serve", help="the interface in your browser, on this computer only")
+    serve_parser.add_argument("--no-browser", action="store_true", help="don't open the browser")
+    serve_parser.add_argument("--config", default=str(BASE_CONFIG))
     return parser.parse_args()
 
 
@@ -98,6 +117,13 @@ def main():
             sweep(task, task_config(cfg, task), args.models)
     elif args.command == "compare":
         compare_runs(cfg, *args.runs, args.metric)
+    elif args.command == "explain":
+        run_explain(cfg)
+        write_dashboard(cfg)
+    elif args.command == "client":
+        run_client(cfg, args.input)
+    elif args.command == "serve":
+        run_server(cfg, open_browser=not args.no_browser)
 
 
 if __name__ == "__main__":

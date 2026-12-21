@@ -2,7 +2,7 @@
 <html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=1280">
   <title>Everything &amp; Then Some: customer forecast</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -27,8 +27,6 @@
   </button>
 </header>
 
-<p class="mock-note">Mock-up with invented customers and forecasts. The models are not connected yet.</p>
-
 <main>
 
   <!-- 1. Overview: every customer at once -->
@@ -38,8 +36,7 @@
         <span id="n-return"></span> of <span id="n-total"></span> customers should buy again, spending <span id="n-spend"></span> in the next 90 days
       </h1>
       <h1 id="statement-empty" class="statement" hidden>No customers match these filters</h1>
-      <p id="rhythm-text" class="rhythm-text"></p>
-      <div id="rhythm" class="rhythm" aria-hidden="true"></div>
+      <p class="rhythm-text">Each customer's latest purchase in test.csv, predicted by the saved models</p>
     </div>
 
     <div class="content">
@@ -49,8 +46,7 @@
       <label><span class="visually-hidden">Salesperson</span><select id="filter-sales"><option value="">All salespeople</option></select></label>
       <button type="reset" id="clear-filters" class="text-btn" hidden>Clear</button>
       <span class="push"></span>
-      <button type="button" class="text-btn" data-todo="Export list">Export list</button>
-      <button type="button" class="text-btn" data-todo="Update predictions">Update predictions</button>
+      <button type="button" class="text-btn" id="export-list">Export list</button>
     </form>
 
     <div class="sheet"><div id="map" class="map waiting" data-see></div></div>
@@ -90,8 +86,7 @@
       <h1>New purchase</h1>
       <div class="tabs" role="group" aria-label="Type of entry">
         <button type="button" data-mode="existing" aria-pressed="true">Existing customer</button>
-        <button type="button" data-mode="new" aria-pressed="false">New customer</button>
-        <button type="button" data-mode="file" aria-pressed="false">Several purchases</button>
+        <button type="button" data-mode="file" aria-pressed="false">Upload a CSV</button>
       </div>
     </div>
 
@@ -105,12 +100,7 @@
           <p id="f-history" class="hint">Their purchase history is filled in for you.</p>
         </div>
 
-        <div class="field" data-for="new" hidden>
-          <label for="f-name">Customer name</label>
-          <input id="f-name" maxlength="60" autocomplete="off">
-        </div>
-
-        <div data-for="existing new">
+        <div data-for="existing">
           <div class="field">
             <label for="f-gross">Total before discounts (€)</label>
             <div class="slider-row">
@@ -133,17 +123,18 @@
               <div class="field"><label for="f-shipping">Shipping (€)</label><input id="f-shipping" type="number" min="0" step="0.01"></div>
               <div class="field"><label for="f-tax">Tax (€)</label><input id="f-tax" type="number" min="0" step="0.01"></div>
               <div class="field"><label for="f-cost">Cost to us (€)</label><input id="f-cost" type="number" min="0" step="0.01"></div>
-              <div class="field"><label for="f-payment">Payment type</label><select id="f-payment"><option>Not known</option><option>Payment 7</option><option>Payment 9</option><option>Payment 12</option></select></div>
-              <div class="field"><label for="f-delivery">Delivery method</label><select id="f-delivery"><option>Not known</option><option>Delivery 61</option><option>Delivery 72</option><option>Delivery 73</option></select></div>
-              <div class="field"><label for="f-sales">Salesperson</label><select id="f-sales"><option>Not known</option><option>Salesperson 1</option><option>Salesperson 4</option><option>Salesperson 9</option></select></div>
+              <div class="field"><label for="f-payment">Payment type</label><select id="f-payment" data-column="payment_type"><option value="">Their usual</option></select></div>
+              <div class="field"><label for="f-delivery">Delivery method</label><select id="f-delivery" data-column="transport_method"><option value="">Their usual</option></select></div>
+              <div class="field"><label for="f-sales">Salesperson</label><select id="f-sales" data-column="salesperson"><option value="">Their usual</option></select></div>
             </div>
           </details>
         </div>
 
         <div class="field" data-for="file" hidden>
-          <label for="f-file">Purchases file (CSV)</label>
+          <label for="f-file">Purchase file (CSV)</label>
           <input id="f-file" type="file" accept=".csv">
-          <p class="hint">One purchase per row, with the same columns as the company's sales file.</p>
+          <p class="hint">One purchase in one row, with the columns of test.csv (see the examples folder). Only
+            customer_id and purchase_date are required: for a new customer leave the history columns empty.</p>
         </div>
 
         <p id="form-error" class="error" role="alert" hidden></p>
@@ -169,11 +160,29 @@
 
   <!-- 4. General explanation -->
   <section id="page-drivers" class="page">
-    <div class="hero"><h1>Past buying habits matter more than the purchase they just made</h1></div>
+    <div class="hero">
+      <h1>Past buying habits matter more than the purchase they just made</h1>
+      <div class="tabs" role="group" aria-label="Model">
+        <button type="button" data-model="classification" aria-pressed="true">Chance of returning</button>
+        <button type="button" data-model="regression" aria-pressed="false">Forecast spend</button>
+      </div>
+    </div>
     <div class="content">
-    <div class="sheet" data-see>
+    <div class="sheet">
+      <h2 id="driver-title"></h2>
       <div id="driver-list"></div>
-      <p class="hint">Average change in the chance of returning, in points out of 100, from the current test version of the model. The same view for spend follows when that model is ready.</p>
+      <p id="driver-hint" class="hint"></p>
+    </div>
+    <div class="two-lists">
+      <div class="sheet">
+        <h2>Can the chance be read as a probability?</h2>
+        <div id="calibration" class="calibration"></div>
+        <div id="calibration-text" class="hint"></div>
+      </div>
+      <div class="sheet">
+        <h2>How sure is the spend forecast?</h2>
+        <div id="interval"></div>
+      </div>
     </div>
     <dl class="advice">
       <div><dt>A regular customer goes quiet</dt><dd>Call them. The forecast can stay high for a while because it remembers how often they used to buy.</dd></div>
@@ -187,7 +196,7 @@
 <div id="toasts" class="toasts" role="status"></div>
 <div id="tooltip" class="tooltip" hidden></div>
 
-<script src="sample_data.js"></script>
+<script src="data.js"></script>
 <script src="effects.js"></script>
 <script src="app.js"></script>
 </body>

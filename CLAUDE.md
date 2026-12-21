@@ -20,8 +20,13 @@ Grading (out of 20): classification 5 · regression 4 · EDA & cleaning 3 · cod
   `docs/final_model_decision.md`)
 - [x] Regression: ≥4 models (sweep of 11 models; final: Lasso)
 - [x] Batch prediction (`python main.py predict`)
-- [ ] Client interface (`src/client.py` is a stub; no `client` command in `main.py` yet)
-- [ ] Explainability (SHAP/LIME) + extra section
+- [x] Client (`python main.py client`, `src/client.py`): new and returning customers, SHAP reasons, spend range,
+  suggested action; examples in `examples/`
+- [x] Explainability of both models (`src/explain.py`, `python main.py explain`, `notebooks/08_explainability.ipynb`)
+- [x] Local interface (`python main.py serve`, `src/server.py`): test.csv dashboard, new purchase (picker or CSV),
+  global explanations, calibration and spend range
+- [x] Open-ended: calibration, spend range by year and by size, reliability by customer history (section 8 of
+  `notebooks/08_explainability.ipynb`; also on the interface's "Why customers return" page)
 
 ## Data (`data/raw/`)
 - `train.csv`: 6,534 purchase occasions with both targets. `test.csv`: 986 **later** occasions, no targets.
@@ -44,9 +49,12 @@ python main.py train --task regression
 python main.py predict                          # → Kaggle CSV + regression CSV
 python main.py sweep [--task classification|regression|both] [--models svm catboost]   # train every sweep model
 python main.py compare --runs <timestamp_a> <timestamp_b> [--metric f1]                # two runs, year by year
-python main.py client --input purchase.json     # NOT BUILT YET: one purchase → P(return), decision, expected spend
+python main.py explain                          # SHAP of both models, calibration, spend range → results/explain.json,
+                                                # and test.csv predictions for the interface → results/dashboard.json
+python main.py client --input examples/returning_customer.csv   # one purchase → P(return), decision, spend, reasons
+python main.py serve [--no-browser]             # local interface at http://127.0.0.1:8000
 ```
-Run the full dev flow `train → predict` (and `client`, once built) with `--config configs/dev.yaml` before every merge.
+Run the full dev flow `train → predict → explain → client` with `--config configs/dev.yaml` before every merge.
 
 ## Config
 - `config.yaml` is the **single source of truth**: it holds every setting and produces the final models and the Kaggle submission.
@@ -73,7 +81,10 @@ src/tuning.py      tune_pipeline (Optuna, sampler from config) + fit_with_thresh
 src/train.py       train(): nested CV, final tuning and refit, saves the model, meta and run record
 src/sweep.py       sweep(): train() for every model of sweep.<task>, saved under models_dir/sweep/
 src/predict.py     predict_both(): the ONLY place where the two models are combined
-src/client.py      input parsing, new vs returning customer handling
+src/explain.py     SHAP/LIME helpers, calibration, split-conformal spend range, run_explain (explain.json)
+src/client.py      input parsing, new vs returning customer handling, segments and actions
+src/server.py      local interface: dashboard.json, data.js, POST /api/predict (stdlib http.server, 127.0.0.1 only)
+interface/         HTML/CSS/JS front end (AI-written; not examined at the defense)
 notebooks/         EDA + experiments: these import from src, never copy its code
 models/, results/  generated outputs
 ```

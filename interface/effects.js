@@ -81,26 +81,6 @@ const seer = new IntersectionObserver((entries) => entries.forEach((entry) => {
 
 const watch = (container) => container.querySelectorAll("[data-see]").forEach((element) => seer.observe(element));
 
-// ---------- Bars that rise around the mouse ----------
-
-const REACH = 5;   // how many bars on each side follow
-
-// onPoint(i) gets the bar under the mouse, or null when the mouse leaves.
-function enableWave(box, onPoint) {
-  const bars = [...box.children];
-  const lift = (centre) => bars.forEach((bar, i) => {
-    const near = centre === null ? 0 : Math.max(0, 1 - Math.abs(i - centre) / REACH);
-    bar.style.setProperty("--lift", near * near);
-  });
-  box.addEventListener("pointermove", (event) => {
-    const edges = box.getBoundingClientRect();
-    const i = Math.min(bars.length - 1, Math.max(0, Math.floor((event.clientX - edges.left) / edges.width * bars.length)));
-    lift(calm.matches ? null : i);
-    onPoint(i);
-  });
-  box.addEventListener("pointerleave", () => { lift(null); onPoint(null); });
-}
-
 // ---------- Explanation that plays step by step ----------
 
 const STEP_TIME = 330;   // milliseconds per reason

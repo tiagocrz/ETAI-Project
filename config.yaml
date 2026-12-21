@@ -403,6 +403,29 @@ threshold:
   metric: "f1"      # what the tuned threshold maximizes (the Kaggle metric)
   value: 0.5        # only for method: fixed
 
+# `python main.py explain` and the client (src/explain.py, src/client.py). Nothing here refits a model.
+explain:
+  n_rows: 1000                # training-window rows SHAP explains for the global view (random forest: ~0.05 s/row)
+  n_background: 100           # training rows each prediction is compared with (SHAP's "average purchase")
+  top_factors: 6              # reasons shown per prediction; the others are summed as "everything else"
+  interval_coverage: 0.8      # share of true spends the spend range should hold (split-conformal, out-of-fold errors)
+  calibration_bins: 10        # probability bins of the reliability table
+
+client:
+  high_spend_quantile: 0.75   # Retain vs Grow: predicted spend at or above this quantile of the training returners'
+  winback_min_purchases: 5    # Win back vs Nudge: customers not expected back with at least this many earlier purchases
+  # Columns describing the customer's past. When all are blank, the client fills them: from the customer's latest
+  # training purchase (returning customer) or as a first purchase (new customer).
+  history_columns: ["days_since_previous_purchase", "customer_tenure_days", "prior_purchase_count",
+                    "prior_total_spend", "prior_mean_purchase_value", "prior_std_purchase_value",
+                    "prior_min_purchase_value", "prior_max_purchase_value", "prior_mean_gap_days",
+                    "prior_std_gap_days", "purchase_count_30d", "spend_30d", "purchase_count_90d", "spend_90d",
+                    "purchase_count_180d", "spend_180d", "purchase_count_365d", "spend_365d"]
+
+interface:                    # `python main.py serve`: the pages in interface/, on this computer only
+  host: "127.0.0.1"
+  port: 8000
+
 output:
   models_dir: "models"
   results_dir: "results"

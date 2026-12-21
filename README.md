@@ -26,12 +26,44 @@ Put the four CSVs in `data/raw/`, then from the repo root:
 python main.py train --task classification   # CV scores, then saves models/classification.joblib
 python main.py train --task regression       # CV scores, then saves models/regression.joblib
 python main.py predict                        # writes the Kaggle CSV and the regression CSV
+python main.py explain                        # explains both saved models, predicts test.csv for the interface
+python main.py client --input examples/returning_customer.csv   # one purchase (see "Client")
+python main.py serve                          # the interface at http://127.0.0.1:8000 (see "Interface")
 python main.py sweep                          # trains every model of the sweep lists, both tasks (see "Model sweep")
 ```
 
 `predict` writes `results/submission_classification.csv` (Kaggle format: `ID, repeat_purchase_90d`, every test
 row) and, once a regression model is saved, `results/submission_regression.csv` (`ID, repeat_purchase_90d,
 spend_next_90d`, only the rows predicted to return).
+
+### Client
+`python main.py client --input <file>` takes one purchase, a one-row CSV with the columns of `test.csv` (or a JSON
+object), and prints the chance of buying again within 90 days, the decision, and for expected returners the spend
+with a range (80% of real spends fall inside on average; next to each range, the share that fell inside for past
+forecasts of that size) and the expected value (chance × spend), the reasons behind both predictions (SHAP) and a suggested
+action. Only `customer_id` and `purchase_date` are required; blank amounts are imputed by the pipeline.
+- **Returning customer** (`customer_id` in `train.csv`): history given in the row is used as it is. If every history
+  column is blank, it is rebuilt from their latest training purchase (one more purchase, its amount added, days since
+  it and tenure from the dates, the 30/90/180/365-day windows recounted from their training purchases).
+- **New customer**: blank history means a first purchase (no earlier purchases, no spend).
+
+`examples/` holds four purchases: `returning_customer.csv` (a test purchase with its history),
+`returning_customer_no_history.csv` (the same with the history blank), `new_customer.csv` (a first purchase of a
+customer not in train) and `unseen_purchase.csv` (an invented purchase, not in `test.csv`).
+
+The spend range comes from the out-of-fold errors of the regressor's nested CV (split-conformal; Lei et al., 2018,
+*Journal of the American Statistical Association*), so `client` and `explain` need the run record `train` saved.
+
+### Interface
+`python main.py serve` opens the interface in the browser. It runs on this computer only (`127.0.0.1`, port in
+`config.yaml` under `interface`), with Python's standard library, and stops with Ctrl+C. Desktop only (at least 1024 px wide). Run `explain` first: it
+writes `results/explain.json` and `results/dashboard.json`, which the pages read.
+- **Overview** and **Customers**: every `test.csv` purchase is predicted on its own (as in `predict`); each customer
+  is shown by their latest test purchase, picked only for display, after predicting.
+- **New purchase**: pick a training customer and type the purchase (blank fields are filled from their history or
+  imputed), or upload a one-row CSV such as those in `examples/`. Both go through the same code as `client`.
+- **Why customers return**: the global SHAP importance of both models, the calibration of the chance (Brier score;
+  Brier, 1950, *Monthly Weather Review*) and the coverage of the spend range per validation year.
 
 Add `--config configs/dev.yaml` to any command for a fast smoke run (writes to `models/dev`, `results/dev`).
 Settings live in `config.yaml`; files in `configs/` only override the keys that differ.
@@ -70,6 +102,13 @@ The main decisions, in the order they were made, and where the evidence for each
 5. **Tuning and decision threshold** (`src/tuning.py`). Optuna searches the model and selector settings inside nested
    CV, so the reported scores are not the ones the search chose; the decision threshold is the F1-best cut on the
    inner folds.
+6. **Explainability and open-ended analysis** (`notebooks/08_explainability.ipynb`, `src/explain.py`, reasons in
+   `docs/explainability_decisions.md`). Both final models explained globally (permutation importance over the time
+   folds, SHAP) and for single purchases (SHAP waterfalls, LIME). The open-ended part checks, on the out-of-fold predictions, whether the outputs can be used for
+   decisions: the chance is well calibrated (Brier 0.189, below always predicting the return rate in every validation
+   year; Brier, 1950, *Monthly Weather Review*); the 80% spend range (split-conformal; Lei et al., 2018) holds year by
+   year but is too narrow for the largest customers; and the classifier is reliable for customers with 5 or more
+   earlier purchases (F1 0.79) but barely beats a constant for new and young ones.
 
 ## Cleaning and preprocessing
 The data is prepared in two stages, and which stage a step belongs to matters:
