@@ -9,7 +9,7 @@ import numpy as np
 import optuna
 from sklearn.model_selection import FixedThresholdClassifier, TunedThresholdClassifierCV, cross_val_score
 
-from src.models import build_pipeline
+from src.models import build_pipeline, model_param_prefix
 
 optuna.logging.set_verbosity(optuna.logging.WARNING)  # silences the one-line log of every trial
 
@@ -65,7 +65,8 @@ def tune_pipeline(task: str, cfg: dict, X, y, groups, cv, memory=None):
     The selector's search space (`selection.search_spaces[<selector type>]`, e.g. min_votes of the vote
     selector) is searched together with the model's. `memory` is the pipeline cache folder (see build_pipeline).
 
-    Returns (best_params, best_score): params as {"model__<name>": value, "select__<name>": value}, ready for
+    Returns (best_params, best_score): params as {"model__<name>": value, "select__<name>": value} (the model's
+    as "model__regressor__<name>" with a regression target transform), ready for
     `pipeline.set_params(**best_params)`, and the mean CV score of the best trial (optimistic, because
     the same folds chose it). With `tuning.enabled: false` or without any search space,
     returns ({}, None), so the config params are used as they are.
@@ -77,7 +78,8 @@ def tune_pipeline(task: str, cfg: dict, X, y, groups, cv, memory=None):
     space = (tuning_cfg["search_spaces"].get(task) or {}).get(model_type)
     selection_cfg = cfg["selection"]
     selector_space = (selection_cfg.get("search_spaces") or {}).get(selection_cfg["type"]) or {}
-    space = {f"model__{name}": spec for name, spec in (space or {}).items()}
+    prefix = model_param_prefix(task, cfg)  # "model__regressor__" inside a target transform
+    space = {f"{prefix}{name}": spec for name, spec in (space or {}).items()}
     space.update({f"select__{name}": spec for name, spec in selector_space.items()})
     if not space:
         print(f"No search space for {model_type} or the selector: using the config params as they are.")

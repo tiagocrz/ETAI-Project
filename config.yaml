@@ -242,6 +242,10 @@ models:
     # dummy | ridge | lasso | elastic_net | svr | decision_tree | random_forest | gradient_boosting
     # | hist_gradient_boosting | xgboost | lightgbm | catboost
     type: "lasso"
+    # none: learn spend in euros. log1p: learn log(1 + spend), much less skewed; predictions are turned back into
+    # euros, so the scores stay in euros. It tends to predict closer to the median than the mean, which can help
+    # MAE and hurt RMSE: compare both with `python main.py compare`.
+    target_transform: "none"                # none | log1p
     params:
       hist_gradient_boosting: {early_stopping: false}
       lasso: {max_iter: 10000}              # the default 1000 iterations can stop before converging
