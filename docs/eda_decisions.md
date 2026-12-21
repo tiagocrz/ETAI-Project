@@ -12,7 +12,7 @@ never reaches the model, and no error tells you, so the data card makes sure not
 - `customer_id` repeats across rows (a customer has several purchases). It is the join key to `clientes.csv`. It is
   not a feature.
 - `purchase_date` is not a feature as raw text, only through the calendar features computed from it. Test is
-  strictly later than train (`docs/data_notes.md`, "Customers and time"), so the models are validated the same way:
+  strictly later than train (`notebooks/01_eda.ipynb`, 2.2), so the models are validated the same way:
   on later years, trained on earlier ones (README, "How we got here"). A customer-grouped split was tried first, but
   it mixes the years, so it trains on purchases that come after the ones it validates.
 - `days_since_previous_purchase`, `prior_mean_gap_days` and `purchase_count_90d/180d/365d` reach the model only as
@@ -164,9 +164,7 @@ Only rows below each column's minimum number of prior purchases are touched.
 
 After removing the structural gaps and the empty rows, seven columns still have gaps, 3.0-3.6% each (the dropped
 `prior_mean_purchase_value` is not counted).
-`docs/data_notes.md` first described five of them as missing together, but each has about 195 gaps and any two share
-at most 7 rows. The data notes saw about 260 per column because 65 of those are the empty rows, which every column
-shares.
+Each has about 195 gaps, and any two share at most 7 rows, so they are not missing together.
 
 ### 6.3 Mechanism test
 
@@ -301,8 +299,8 @@ columns only if they are switched back on.
 
 ### 7.5 `random_noise`: does it carry information?
 
-The brief asks whether it holds useful information. The earlier looks (medians in 7.1, box plots in 7.2, r = -0.012
-in the data notes) only catch a straight-line link, so it is checked further: against the targets with mutual
+The brief asks whether it holds useful information. The earlier looks (medians in 7.1, box plots in 7.2) only catch a
+straight-line link, so it is checked further: against the targets with mutual
 information, which catches a link of any shape; against time and the other columns, in case it is a hidden marker of
 when the purchase was made or of another value; and per customer, since a value fixed per customer would let a tree
 recognise customers (7.3). Where no standard test fits, the noise is shuffled 200 times and the 95th percentile of the

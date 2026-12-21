@@ -219,14 +219,6 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-
-# project data
-data/
-
-# Claude
-.claude/
-course_helpers.py
-
 # generated outputs
 models/
 results/
